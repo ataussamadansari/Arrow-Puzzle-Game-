@@ -12,6 +12,7 @@ import {
   LayoutGrid,
   Lock,
   LogIn,
+  LogOut,
   Megaphone,
   RefreshCw,
   Save,
@@ -35,6 +36,7 @@ import {
   adminRevokeRole,
   adminUpdatePlayer,
   BOOTSTRAPPED_ADMIN_EMAIL,
+  checkIsAdmin,
   fetchAdminPlayers,
   fetchAdminRoles,
   fetchTopLeaderboard,
@@ -63,7 +65,10 @@ interface AdminPanelScreenProps {
   onConfigSaved: (next: AppConfig) => void;
   onRefreshServerAdConfig: () => Promise<void>;
   onSignIn: () => Promise<void>;
+  onSwitchAccount: () => Promise<void>;
+  onSignOut: () => Promise<void>;
   onOpenLegalPreview: () => void;
+  onAdminAccessLost: () => void;
   onBack: () => void;
   onToast: (msg: string) => void;
 }
@@ -78,7 +83,10 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   onConfigSaved,
   onRefreshServerAdConfig,
   onSignIn,
+  onSwitchAccount,
+  onSignOut,
   onOpenLegalPreview,
+  onAdminAccessLost,
   onBack,
   onToast,
 }) => {
@@ -107,7 +115,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   }, [appConfig]);
 
   const loadAdminDatasets = useCallback(async () => {
-    if (!isAdmin) return;
+    if (!isAdmin || !user) return;
     setLoadingData(true);
     try {
       const [pList, lbList, roles] = await Promise.all([
@@ -119,12 +127,17 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
       setLeaderboard(lbList);
       setAdminRoles(roles);
     } catch (err) {
+      const stillAdmin = await checkIsAdmin(user);
+      if (!stillAdmin) {
+        onAdminAccessLost();
+        return;
+      }
       console.error('Failed loading admin datasets:', err);
       onToast('Could not load Firestore admin data.');
     } finally {
       setLoadingData(false);
     }
-  }, [isAdmin, onToast]);
+  }, [isAdmin, user, onAdminAccessLost, onToast]);
 
   useEffect(() => {
     if (isAdmin) {
@@ -212,11 +225,20 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
   };
 
   const handleRevokeAdmin = async (uid: string) => {
+    if (user && uid === user.uid) {
+      onToast('You cannot revoke your own active admin session.');
+      return;
+    }
     try {
       await adminRevokeRole(uid);
       onToast('Admin role revoked.');
       await loadAdminDatasets();
     } catch (err) {
+      const stillAdmin = await checkIsAdmin(user);
+      if (!stillAdmin) {
+        onAdminAccessLost();
+        return;
+      }
       console.error('Failed revoking admin:', err);
       onToast('Could not revoke admin role.');
     }
@@ -351,6 +373,25 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                   Sign in with the default admin Google account, or ask an admin
                   to grant your UID access inside the Players &amp; Access tab.
                 </p>
+
+                <div className="mt-5 flex flex-col gap-2">
+                  <button
+                    type="button"
+                    onClick={onSwitchAccount}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-3 font-display text-sm font-bold text-slate-950 hover:bg-sky-400"
+                  >
+                    <LogIn className="h-4 w-4" />
+                    Switch Google Account (Admin Login)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onSignOut}
+                    className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-800/80 px-4 py-2.5 font-display text-xs font-bold text-slate-200 hover:bg-slate-700"
+                  >
+                    <LogOut className="h-4 w-4" />
+                    Sign Out
+                  </button>
+                </div>
               </>
             )}
           </div>
@@ -797,7 +838,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                     {
                       key: 'rewardedAdsEnabled',
                       label: 'Rewarded Video Ads',
-                      desc: 'Allow optional rewarded ads for coins and heart refills.',
+                      desc: 'Allow rewarded ads for coins, heart refills, and 1-hour ad removal.',
                     },
                   ] as const
                 ).map((row) => (
@@ -818,6 +859,12 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                     />
                   </div>
                 ))}
+
+                {draft.forceTestAds && serverAdConfig.mode === 'live' && (
+                  <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2.5 text-xs font-semibold text-amber-200">
+                    Force Test Ads Mode is currently ON. Turn it OFF and click Save Changes to serve your live AdMob IDs.
+                  </div>
+                )}
 
                 <div className="grid grid-cols-1 gap-3 pt-1 sm:grid-cols-3">
                   <NumberField
@@ -1034,6 +1081,10 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                                     <UserCheck className="h-3.5 w-3.5" />
                                     Make Admin
                                   </button>
+                                ) : p.uid === user.uid ? (
+                                  <span className="rounded-lg bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-300">
+                                    Current Admin (You)
+                                  </span>
                                 ) : (
                                   <button
                                     type="button"
@@ -1140,13 +1191,19 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                             {role.uid}
                           </p>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRevokeAdmin(role.uid)}
-                          className="shrink-0 rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-bold text-rose-300 hover:bg-rose-500/25"
-                        >
-                          Revoke
-                        </button>
+                        {role.uid === user.uid ? (
+                          <span className="shrink-0 rounded-lg bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-300">
+                            You
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleRevokeAdmin(role.uid)}
+                            className="shrink-0 rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-bold text-rose-300 hover:bg-rose-500/25"
+                          >
+                            Revoke
+                          </button>
+                        )}
                       </div>
                     ))}
                   </div>

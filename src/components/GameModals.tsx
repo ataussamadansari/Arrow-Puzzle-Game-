@@ -459,14 +459,22 @@ export const PausedModal: React.FC<PausedModalProps> = ({
 /* 5. Settings Modal (Screenshot 10)                                          */
 /* -------------------------------------------------------------------------- */
 
+function formatAdFreeCountdown(ms: number): string {
+  const totalSec = Math.max(0, Math.ceil(ms / 1000));
+  const mins = Math.floor(totalSec / 60);
+  const secs = totalSec % 60;
+  return `${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
+}
+
 interface SettingsModalProps {
   progress: SavedProgress;
   appConfig: AppConfig;
   isAdmin: boolean;
+  adFreeRemainingMs: number;
   onToggleSound: () => void;
   onToggleMusic: () => void;
   onToggleVibration: () => void;
-  onToggleTestAds: () => void;
+  onWatchRemoveAds1Hr: () => void;
   onOpenThemes: () => void;
   onOpenRateUs: () => void;
   onOpenLegal: () => void;
@@ -478,16 +486,18 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   progress,
   appConfig,
   isAdmin,
+  adFreeRemainingMs,
   onToggleSound,
   onToggleMusic,
   onToggleVibration,
-  onToggleTestAds,
+  onWatchRemoveAds1Hr,
   onOpenThemes,
   onOpenRateUs,
   onOpenLegal,
   onOpenAdmin,
   onClose,
 }) => {
+  const isAdFreeActive = adFreeRemainingMs > 0;
   return (
     <div
       className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#004E9A]/45 p-4"
@@ -558,21 +568,47 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             />
           </div>
 
-          {/* Local Ads Preview Toggle */}
-          {appConfig.adsEnabled && (
-            <div className="flex items-center justify-between rounded-2xl bg-[#EFE9F5] px-4 py-2.5">
-              <div className="flex items-center gap-3">
-                <Film className="h-6 w-6 text-[#D97706]" />
-                <span className="font-display text-lg font-bold text-[#1E1B4B]">
-                  Ads
+          {/* Remove Ads (1 Hour via 1 Rewarded Ad) */}
+          {appConfig.adsEnabled && appConfig.rewardedAdsEnabled && (
+            isAdFreeActive ? (
+              <div className="flex items-center justify-between gap-2 rounded-2xl border-2 border-[#4ADE80] bg-[#ECFDF5] px-4 py-2.5">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <ShieldCheck className="h-6 w-6 shrink-0 text-[#16A34A]" />
+                  <div className="min-w-0">
+                    <p className="font-display text-sm font-extrabold text-[#14532D]">
+                      Ad-Free Active
+                    </p>
+                    <p className="text-[11px] font-semibold text-[#15803D]">
+                      Banner &amp; Interstitial ads paused
+                    </p>
+                  </div>
+                </div>
+                <span className="font-display font-mono-num shrink-0 rounded-full bg-[#16A34A] px-2.5 py-1 text-xs font-extrabold text-white">
+                  {formatAdFreeCountdown(adFreeRemainingMs)}
                 </span>
               </div>
-              <CandyToggle
-                checked={progress.testAdsEnabled}
-                onChange={onToggleTestAds}
-                label="Toggle ads"
-              />
-            </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onWatchRemoveAds1Hr}
+                className="flex items-center justify-between gap-2 rounded-2xl border-2 border-[#38BDF8] bg-gradient-to-r from-[#E0F2FE] to-[#ECFDF5] px-4 py-2.5 text-left transition-transform hover:scale-[1.01] active:scale-[0.99]"
+              >
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Film className="h-6 w-6 shrink-0 text-[#0284C7]" />
+                  <div className="min-w-0">
+                    <p className="font-display text-sm font-extrabold text-[#0F172A]">
+                      Remove Ads (1 Hr)
+                    </p>
+                    <p className="text-[11px] font-semibold text-[#0369A1]">
+                      Watch 1 Rewarded Ad · 60 min Ad-Free
+                    </p>
+                  </div>
+                </div>
+                <span className="shrink-0 rounded-full bg-[#16A34A] px-3 py-1 font-display text-xs font-extrabold text-white shadow-xs">
+                  Watch Ad
+                </span>
+              </button>
+            )
           )}
 
           <div className="my-0.5 h-px bg-[#E6ECF5]" />
@@ -663,7 +699,9 @@ interface RewardsModalProps {
   mascotSkin: MascotSkinId;
   rewardCoinsAmount: number;
   adsActive: boolean;
+  adFreeRemainingMs: number;
   onWatchRewardAd: () => void;
+  onWatchRemoveAds1Hr?: () => void;
   onClose: () => void;
 }
 
@@ -671,9 +709,13 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({
   mascotSkin,
   rewardCoinsAmount,
   adsActive,
+  adFreeRemainingMs,
   onWatchRewardAd,
+  onWatchRemoveAds1Hr,
   onClose,
 }) => {
+  const isAdFreeActive = adFreeRemainingMs > 0;
+
   return (
     <div
       className="fixed inset-0 z-40 flex items-center justify-center bg-[#004E9A]/45 p-4"
@@ -689,8 +731,8 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({
           <CloseCircleButton onClick={onClose} />
         </div>
 
-        <div className="card-glossy flex flex-col items-center rounded-[34px] px-6 pb-7 pt-10 text-center">
-          <ArrowMascot skin={mascotSkin} pose="coins" size={162} />
+        <div className="card-glossy flex flex-col items-center rounded-[34px] px-6 pb-6 pt-10 text-center">
+          <ArrowMascot skin={mascotSkin} pose="coins" size={146} />
 
           <h3 className="font-display -mt-2 text-4xl font-extrabold text-[#FF1F8F]">
             +{rewardCoinsAmount} Coins
@@ -704,11 +746,39 @@ export const RewardsModal: React.FC<RewardsModalProps> = ({
           <button
             type="button"
             onClick={onWatchRewardAd}
-            className="btn-candy-green mt-5 flex h-13 w-full items-center justify-center gap-2.5 rounded-full font-display text-xl font-extrabold whitespace-nowrap"
+            className="btn-candy-green mt-4 flex h-13 w-full items-center justify-center gap-2.5 rounded-full font-display text-xl font-extrabold whitespace-nowrap"
           >
             <Film className="h-6 w-6 stroke-[2.6]" />
             <span>Watch &amp; Claim</span>
           </button>
+
+          {/* 1 Rewarded Ad -> Remove Ads for 1 Hour */}
+          {adsActive && onWatchRemoveAds1Hr && (
+            <div className="mt-3 w-full">
+              {isAdFreeActive ? (
+                <div className="flex items-center justify-between rounded-2xl border-2 border-[#4ADE80] bg-[#ECFDF5] px-4 py-2.5 text-left">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-5 w-5 text-[#16A34A]" />
+                    <span className="font-display text-sm font-extrabold text-[#14532D]">
+                      Ad-Free Active
+                    </span>
+                  </div>
+                  <span className="font-display font-mono-num rounded-full bg-[#16A34A] px-2.5 py-0.5 text-xs font-extrabold text-white">
+                    {formatAdFreeCountdown(adFreeRemainingMs)}
+                  </span>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onWatchRemoveAds1Hr}
+                  className="btn-candy-sky flex h-12 w-full items-center justify-center gap-2 rounded-full font-display text-base font-extrabold whitespace-nowrap"
+                >
+                  <ShieldCheck className="h-5 w-5 stroke-[2.6]" />
+                  <span>Remove Ads (1 Hr) · Watch Ad</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

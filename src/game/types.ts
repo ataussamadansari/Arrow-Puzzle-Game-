@@ -217,7 +217,7 @@ export interface SavedProgress {
   soundEnabled: boolean;
   musicEnabled: boolean;
   vibrationEnabled: boolean;
-  testAdsEnabled: boolean;
+  adFreeUntil: number; // Epoch ms until banner & interstitial ads are paused via Rewarded Ad
   showSightline: boolean;
   hasRated: boolean;
 }

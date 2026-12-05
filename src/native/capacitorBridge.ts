@@ -87,18 +87,22 @@ export function triggerNativeHaptic(
 /* -------------------------------------------------------------------------- */
 
 let admobInitialized = false;
+let initializedForTesting: boolean | null = null;
 let bannerVisible = false;
+let activeBannerAdId = '';
+let activeBannerTesting: boolean | null = null;
 
 export async function ensureNativeAdMobReady(
   isTesting: boolean
 ): Promise<boolean> {
   if (!isNativeApp()) return false;
-  if (admobInitialized) return true;
+  if (admobInitialized && initializedForTesting === isTesting) return true;
   try {
     await AdMob.initialize({
       initializeForTesting: isTesting,
     });
     admobInitialized = true;
+    initializedForTesting = isTesting;
     return true;
   } catch (err) {
     console.warn('Native AdMob init failed:', err);
@@ -114,7 +118,16 @@ export async function showNativeBannerAd(
   const ready = await ensureNativeAdMobReady(isTesting);
   if (!ready) return false;
   try {
-    if (bannerVisible) return true;
+    if (
+      bannerVisible &&
+      activeBannerAdId === adId &&
+      activeBannerTesting === isTesting
+    ) {
+      return true;
+    }
+    if (bannerVisible) {
+      await hideNativeBannerAd();
+    }
     await AdMob.showBanner({
       adId,
       adSize: BannerAdSize.ADAPTIVE_BANNER,
@@ -123,6 +136,8 @@ export async function showNativeBannerAd(
       isTesting,
     });
     bannerVisible = true;
+    activeBannerAdId = adId;
+    activeBannerTesting = isTesting;
     return true;
   } catch (err) {
     console.warn('Native AdMob showBanner failed:', err);
@@ -138,6 +153,8 @@ export async function hideNativeBannerAd(): Promise<void> {
     // Ignore cleanup errors
   } finally {
     bannerVisible = false;
+    activeBannerAdId = '';
+    activeBannerTesting = null;
   }
 }
 

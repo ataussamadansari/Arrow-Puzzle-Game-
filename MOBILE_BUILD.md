@@ -47,3 +47,18 @@ npm run cap:android
 npm run cap:ios
 ```
 In Android Studio: **Build → Generate Signed App Bundle / APK** to publish to Google Play Console.
+
+## 6. Cloud `.aab` Auto-Build (GitHub Actions — No Android Studio Needed)
+This project includes `.github/workflows/build-aab.yml`. Push this repository to GitHub and open the **Actions** tab → **Build Android AAB (Play Store)** → **Run workflow**.
+
+### Optional GitHub Repository Secrets (Settings → Secrets and variables → Actions)
+- `ADMOB_APP_ID`: Your live AdMob App ID (`ca-app-pub-XXXXXXXXXXXXXXXX~YYYYYYYYYY`)
+- `VITE_API_BASE_URL`: Your deployed backend URL (so the native app loads live AdMob unit IDs from `/api/ads-config`)
+- **For Play Store Signed `.aab`** (if omitted, an unsigned release `.aab` + debug `.apk` are built):
+  - `ANDROID_KEYSTORE_BASE64`: Base64-encoded `.jks` / `.keystore` file (`base64 -w 0 release.keystore`)
+  - `ANDROID_KEYSTORE_PASSWORD`: Keystore password
+  - `ANDROID_KEY_ALIAS`: Key alias
+  - `ANDROID_KEY_PASSWORD`: Key password
+
+Once the workflow finishes, download **`arrow-escape-android-aab`** (`.aab` for Google Play Console) and **`arrow-escape-debug-apk`** (`.apk` for direct phone testing) from the **Artifacts** section at the bottom of the workflow run.
+

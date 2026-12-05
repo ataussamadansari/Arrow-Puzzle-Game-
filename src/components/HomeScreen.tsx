@@ -8,6 +8,7 @@ import {
   Palette,
   Play,
   Shield,
+  ShieldCheck,
   Trophy,
 } from 'lucide-react';
 import { AppConfig, SavedProgress } from '../game/types';
@@ -26,6 +27,7 @@ interface HomeScreenProps {
   appConfig: AppConfig;
   canClaimDaily: boolean;
   dailyChallengePending: boolean;
+  adFreeRemainingMs: number;
   onPlayCurrent: () => void;
   onOpenJourney: () => void;
   onOpenLeaderboard: () => void;
@@ -48,6 +50,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   appConfig,
   canClaimDaily,
   dailyChallengePending,
+  adFreeRemainingMs,
   onPlayCurrent,
   onOpenJourney,
   onOpenLeaderboard,
@@ -148,6 +151,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <div className="flex items-center justify-center gap-2 rounded-2xl border-2 border-white/80 bg-[#0F172A]/80 px-3.5 py-1.5 text-center text-xs font-bold text-[#FFE66D] shadow-md">
             <Megaphone className="h-3.5 w-3.5 shrink-0 text-[#38BDF8]" />
             <span className="truncate">{appConfig.announcementBanner}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Active 1-Hour Rewarded Ad-Free Status Pill */}
+      {adFreeRemainingMs > 0 && (
+        <div className="mx-auto mt-2 px-4">
+          <div className="inline-flex items-center gap-1.5 rounded-full border-2 border-white/85 bg-[#15803D] px-3.5 py-1 font-display text-xs font-extrabold text-white shadow-md">
+            <ShieldCheck className="h-3.5 w-3.5 text-[#BBF7D0]" />
+            <span>
+              Ad-Free Active · {Math.ceil(adFreeRemainingMs / 60000)}m left
+            </span>
           </div>
         </div>
       )}

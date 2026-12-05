@@ -80,6 +80,7 @@ import {
 
 const STORAGE_KEY = 'arrow_escape_arcade_v2';
 const MAX_HEARTS = 3;
+const AD_FREE_DURATION_MS = 60 * 60 * 1000; // 1 hour ad-free per Rewarded Ad
 
 function getTodayKey(): string {
   const d = new Date();
@@ -108,7 +109,7 @@ const DEFAULT_PROGRESS: SavedProgress = {
   soundEnabled: true,
   musicEnabled: false,
   vibrationEnabled: true,
-  testAdsEnabled: true,
+  adFreeUntil: 0,
   showSightline: false,
   hasRated: false,
 };
@@ -121,10 +122,10 @@ function loadProgress(): SavedProgress {
     return {
       ...DEFAULT_PROGRESS,
       ...parsed,
-      testAdsEnabled:
-        typeof parsed.testAdsEnabled === 'boolean'
-          ? parsed.testAdsEnabled
-          : true,
+      adFreeUntil:
+        typeof parsed.adFreeUntil === 'number' && Number.isFinite(parsed.adFreeUntil)
+          ? parsed.adFreeUntil
+          : 0,
       levels:
         parsed.levels && typeof parsed.levels === 'object' ? parsed.levels : {},
       unlockedSkins: Array.isArray(parsed.unlockedSkins)
@@ -183,7 +184,7 @@ function mergeLocalAndCloudProgress(
     soundEnabled: local.soundEnabled,
     musicEnabled: local.musicEnabled,
     vibrationEnabled: local.vibrationEnabled,
-    testAdsEnabled: local.testAdsEnabled,
+    adFreeUntil: local.adFreeUntil,
     showSightline: local.showSightline,
   };
 }
@@ -206,6 +207,9 @@ export default function App() {
   const [serverAdConfig, setServerAdConfig] = useState<ServerAdConfig>(
     FALLBACK_SERVER_AD_CONFIG
   );
+  const [serverAdConfigLoaded, setServerAdConfigLoaded] =
+    useState<boolean>(false);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [analyticsStatus, setAnalyticsStatus] = useState<AnalyticsStatus>(() =>
     getAnalyticsStatus()
   );
@@ -285,8 +289,13 @@ export default function App() {
   }, []);
 
   const refreshServerAdConfig = useCallback(async () => {
+    const apiBase = (
+      (import.meta.env.VITE_API_BASE_URL as string | undefined) || ''
+    ).replace(/\/+$/, '');
     try {
-      const res = await fetch('/api/ads-config', { cache: 'no-store' });
+      const res = await fetch(`${apiBase}/api/ads-config`, {
+        cache: 'no-store',
+      });
       if (res.ok) {
         const data = (await res.json()) as ServerAdConfig;
         if (data && data.units) {
@@ -295,6 +304,8 @@ export default function App() {
       }
     } catch {
       // Fallback to test ad IDs if API unavailable
+    } finally {
+      setServerAdConfigLoaded(true);
     }
   }, []);
 
@@ -405,6 +416,32 @@ export default function App() {
     showToast('Signed out. Local progress kept.');
   }, [showToast]);
 
+  const handleSwitchGoogleAccount = useCallback(async () => {
+    soundEngine.playClick();
+    try {
+      if (auth.currentUser) {
+        await signOutUser();
+      }
+      const signedInUser = await signInWithGoogle();
+      trackEvent('login', { method: 'google', platform: getNativePlatform() });
+      const adminStatus = await checkIsAdmin(signedInUser);
+      setIsAdmin(adminStatus);
+      if (adminStatus) {
+        setScreen('ADMIN');
+        showToast('Signed in as Admin!');
+      } else {
+        showToast(
+          `Signed in as ${signedInUser.email || 'player'} (not an admin).`
+        );
+      }
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'auth/popup-closed-by-user') {
+        showToast('Account switch was cancelled or blocked.');
+      }
+    }
+  }, [showToast]);
+
   useEffect(() => {
     soundEngine.configure({
       soundEnabled: progress.soundEnabled,
@@ -474,15 +511,35 @@ export default function App() {
     [launchBoard]
   );
 
-  const adsRuntimeActive = appConfig.adsEnabled && progress.testAdsEnabled;
+  // Live 1-second tick only while 1-hour rewarded Ad-Free pass is active
+  useEffect(() => {
+    if (progress.adFreeUntil <= Date.now()) return;
+    setNowMs(Date.now());
+    const id = window.setInterval(() => {
+      const t = Date.now();
+      setNowMs(t);
+      if (t >= progress.adFreeUntil) {
+        window.clearInterval(id);
+      }
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [progress.adFreeUntil]);
+
+  const adFreeRemainingMs = Math.max(0, progress.adFreeUntil - nowMs);
+  const isAdFreeActive = adFreeRemainingMs > 0;
+  // Banner & Interstitial ads pause during the 1-hour rewarded Ad-Free window
+  const passiveAdsActive = appConfig.adsEnabled && !isAdFreeActive;
+  // Voluntary Rewarded Ads remain available for coins, lives, and ad removal
+  const rewardedAdsAvailable =
+    appConfig.adsEnabled && appConfig.rewardedAdsEnabled;
   const shouldUseTestAdIds =
     appConfig.forceTestAds || serverAdConfig.mode !== 'live';
 
-  // Native Capacitor AdMob bottom banner lifecycle
+  // Native Capacitor AdMob bottom banner lifecycle (wait until live server config loads)
   useEffect(() => {
-    if (!isNativeApp()) return;
+    if (!isNativeApp() || !serverAdConfigLoaded) return;
     const showBanner =
-      adsRuntimeActive &&
+      passiveAdsActive &&
       appConfig.bannerAdsEnabled &&
       screen !== 'PLAYING' &&
       screen !== 'ADMIN';
@@ -496,11 +553,76 @@ export default function App() {
       void hideNativeBannerAd();
     };
   }, [
-    adsRuntimeActive,
+    serverAdConfigLoaded,
+    passiveAdsActive,
     appConfig.bannerAdsEnabled,
     screen,
     serverAdConfig.units.banner,
     shouldUseTestAdIds,
+  ]);
+
+  const triggerRemoveAdsRewardAd = useCallback(() => {
+    soundEngine.playClick();
+    setModal(null);
+
+    const grantAdFree1Hr = () => {
+      const expiresAt = Date.now() + AD_FREE_DURATION_MS;
+      soundEngine.playCoin();
+      triggerNativeHaptic('success', progressRef.current.vibrationEnabled);
+      setNowMs(Date.now());
+      setProgress((p) => ({
+        ...p,
+        adFreeUntil: expiresAt,
+      }));
+      void hideNativeBannerAd();
+      trackEvent('ad_reward_claimed', {
+        reward_type: 'ad_free_1hr',
+        duration_minutes: 60,
+        platform: getNativePlatform(),
+      });
+      showToast('Ad-Free Activated for 1 Hour!');
+    };
+
+    if (rewardedAdsAvailable) {
+      trackEvent('ad_impression', {
+        ad_type: 'rewarded',
+        reward_goal: 'ad_free_1hr',
+        ad_mode: shouldUseTestAdIds ? 'test' : 'live',
+        platform: getNativePlatform(),
+      });
+      if (isNativeApp()) {
+        void showNativeRewardedAd(
+          serverAdConfig.units.rewarded,
+          shouldUseTestAdIds
+        ).then(({ shown, rewarded }) => {
+          if (shown) {
+            if (rewarded) grantAdFree1Hr();
+          } else {
+            setActiveTestAd({
+              type: 'rewarded',
+              rewardType: 'ad_free',
+              rewardLabel: '1 Hour Ad-Free',
+              onRewardEarned: grantAdFree1Hr,
+            });
+          }
+        });
+        return;
+      }
+
+      setActiveTestAd({
+        type: 'rewarded',
+        rewardType: 'ad_free',
+        rewardLabel: '1 Hour Ad-Free',
+        onRewardEarned: grantAdFree1Hr,
+      });
+    } else {
+      grantAdFree1Hr();
+    }
+  }, [
+    rewardedAdsAvailable,
+    serverAdConfig.units.rewarded,
+    shouldUseTestAdIds,
+    showToast,
   ]);
 
   const triggerCoinRewardAd = useCallback(() => {
@@ -519,7 +641,7 @@ export default function App() {
       showToast(`+${rewardCoins} Coins Collected!`);
     };
 
-    if (adsRuntimeActive && appConfig.rewardedAdsEnabled) {
+    if (rewardedAdsAvailable) {
       trackEvent('ad_impression', {
         ad_type: 'rewarded',
         ad_mode: shouldUseTestAdIds ? 'test' : 'live',
@@ -554,8 +676,7 @@ export default function App() {
       grantCoins();
     }
   }, [
-    adsRuntimeActive,
-    appConfig.rewardedAdsEnabled,
+    rewardedAdsAvailable,
     appConfig.rewardedCoinsAmount,
     serverAdConfig.units.rewarded,
     shouldUseTestAdIds,
@@ -577,7 +698,7 @@ export default function App() {
       showToast('Lives Refilled! Keep going!');
     };
 
-    if (adsRuntimeActive && appConfig.rewardedAdsEnabled) {
+    if (rewardedAdsAvailable) {
       trackEvent('ad_impression', {
         ad_type: 'rewarded',
         ad_mode: shouldUseTestAdIds ? 'test' : 'live',
@@ -612,8 +733,7 @@ export default function App() {
       grantLives();
     }
   }, [
-    adsRuntimeActive,
-    appConfig.rewardedAdsEnabled,
+    rewardedAdsAvailable,
     serverAdConfig.units.rewarded,
     shouldUseTestAdIds,
     showToast,
@@ -877,7 +997,7 @@ export default function App() {
   const handleNextAfterVictory = useCallback(() => {
     soundEngine.playClick();
     if (
-      adsRuntimeActive &&
+      passiveAdsActive &&
       appConfig.interstitialEnabled &&
       clearsSinceAdRef.current >= appConfig.interstitialEveryNLevels
     ) {
@@ -915,7 +1035,7 @@ export default function App() {
     }
     proceedToNextAfterVictory();
   }, [
-    adsRuntimeActive,
+    passiveAdsActive,
     appConfig.interstitialEnabled,
     appConfig.interstitialEveryNLevels,
     serverAdConfig.units.interstitial,
@@ -1046,11 +1166,31 @@ export default function App() {
               </p>
               <button
                 type="button"
-                onClick={() => setScreen('ADMIN')}
-                className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-[#0F172A] px-4 py-2 font-display text-xs font-bold text-[#38BDF8] hover:brightness-110"
+                onClick={() => {
+                  if (user && !isAdmin) {
+                    void handleSwitchGoogleAccount();
+                  } else {
+                    setScreen('ADMIN');
+                  }
+                }}
+                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#0F172A] px-5 py-3 font-display text-sm font-extrabold text-[#38BDF8] shadow-md hover:brightness-110"
               >
-                <Shield className="h-3.5 w-3.5" />
-                Admin Sign In
+                <Shield className="h-4 w-4" />
+                {user && !isAdmin
+                  ? 'Switch to Admin Google Account'
+                  : 'Admin Login (Google)'}
+              </button>
+              {user && !isAdmin && (
+                <p className="mt-2 text-[11px] font-semibold text-slate-500">
+                  Signed in as {user.email}
+                </p>
+              )}
+              <button
+                type="button"
+                onClick={() => setScreen('ADMIN')}
+                className="mt-2 text-xs font-bold text-[#0284C7] underline underline-offset-2"
+              >
+                Open Admin Panel
               </button>
             </div>
           </div>
@@ -1065,6 +1205,7 @@ export default function App() {
                 appConfig={appConfig}
                 canClaimDaily={canClaimDaily}
                 dailyChallengePending={dailyChallengePending}
+                adFreeRemainingMs={adFreeRemainingMs}
                 onPlayCurrent={() =>
                   startCampaignLevel(Math.max(1, progress.highestUnlocked))
                 }
@@ -1297,7 +1438,14 @@ export default function App() {
                 onConfigSaved={(next) => setAppConfig(next)}
                 onRefreshServerAdConfig={refreshServerAdConfig}
                 onSignIn={handleGoogleSignIn}
+                onSwitchAccount={handleSwitchGoogleAccount}
+                onSignOut={handleSignOut}
                 onOpenLegalPreview={() => setModal('LEGAL')}
+                onAdminAccessLost={() => {
+                  setIsAdmin(false);
+                  setScreen('HOME');
+                  showToast('Admin access is no longer active for this account.');
+                }}
                 onBack={() => {
                   soundEngine.playClick();
                   setScreen('HOME');
@@ -1311,7 +1459,8 @@ export default function App() {
 
       {/* Bottom Banner Ad on web menu screens (native Capacitor renders real AdMob banner) */}
       {!isNativeApp() &&
-        adsRuntimeActive &&
+        serverAdConfigLoaded &&
+        passiveAdsActive &&
         appConfig.bannerAdsEnabled &&
         screen !== 'PLAYING' &&
         screen !== 'ADMIN' && (
@@ -1321,6 +1470,9 @@ export default function App() {
             rewardCoinsAmount={appConfig.rewardedCoinsAmount}
             onClickWatchAd={
               appConfig.rewardedAdsEnabled ? triggerCoinRewardAd : undefined
+            }
+            onRemoveAds1Hr={
+              appConfig.rewardedAdsEnabled ? triggerRemoveAdsRewardAd : undefined
             }
           />
         )}
@@ -1420,6 +1572,7 @@ export default function App() {
           progress={progress}
           appConfig={appConfig}
           isAdmin={isAdmin}
+          adFreeRemainingMs={adFreeRemainingMs}
           onToggleSound={() =>
             setProgress((p) => ({ ...p, soundEnabled: !p.soundEnabled }))
           }
@@ -1433,10 +1586,7 @@ export default function App() {
               vibrationEnabled: !p.vibrationEnabled,
             }))
           }
-          onToggleTestAds={() => {
-            soundEngine.playClick();
-            setProgress((p) => ({ ...p, testAdsEnabled: !p.testAdsEnabled }));
-          }}
+          onWatchRemoveAds1Hr={triggerRemoveAdsRewardAd}
           onOpenThemes={() => {
             soundEngine.playClick();
             setModal(null);
@@ -1467,8 +1617,10 @@ export default function App() {
         <RewardsModal
           mascotSkin={progress.mascotSkin}
           rewardCoinsAmount={appConfig.rewardedCoinsAmount}
-          adsActive={adsRuntimeActive && appConfig.rewardedAdsEnabled}
+          adsActive={rewardedAdsAvailable}
+          adFreeRemainingMs={adFreeRemainingMs}
           onWatchRewardAd={triggerCoinRewardAd}
+          onWatchRemoveAds1Hr={triggerRemoveAdsRewardAd}
           onClose={() => {
             soundEngine.playClick();
             setModal(null);

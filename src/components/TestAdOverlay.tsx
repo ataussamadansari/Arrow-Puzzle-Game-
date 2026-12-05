@@ -4,6 +4,7 @@ import {
   Film,
   Play,
   ShieldAlert,
+  ShieldCheck,
   Volume2,
   X,
 } from 'lucide-react';
@@ -13,7 +14,7 @@ import { ArrowMascot, GlossyHeart, GoldCoin } from './GameArt';
 export type TestAdConfig =
   | {
       type: 'rewarded';
-      rewardType: 'coins' | 'lives';
+      rewardType: 'coins' | 'lives' | 'ad_free';
       rewardLabel: string;
       onRewardEarned: () => void;
     }
@@ -241,6 +242,8 @@ export const TestAdOverlay: React.FC<TestAdOverlayProps> = ({
             <div className="mt-4 inline-flex items-center gap-2 rounded-full bg-white/15 px-4 py-1.5 font-display text-sm font-bold text-[#FFE600]">
               {ad.rewardType === 'coins' ? (
                 <GoldCoin size={20} />
+              ) : ad.rewardType === 'ad_free' ? (
+                <ShieldCheck className="h-5 w-5 text-[#4ADE80]" />
               ) : (
                 <GlossyHeart filled size={20} />
               )}
@@ -332,7 +335,14 @@ export const TestBannerAd: React.FC<{
   forceTestMode: boolean;
   rewardCoinsAmount: number;
   onClickWatchAd?: () => void;
-}> = ({ serverAdConfig, forceTestMode, rewardCoinsAmount, onClickWatchAd }) => {
+  onRemoveAds1Hr?: () => void;
+}> = ({
+  serverAdConfig,
+  forceTestMode,
+  rewardCoinsAmount,
+  onClickWatchAd,
+  onRemoveAds1Hr,
+}) => {
   const isLiveBanner =
     !forceTestMode &&
     serverAdConfig.mode === 'live' &&
@@ -363,15 +373,28 @@ export const TestBannerAd: React.FC<{
               : 'Banner Ad · 320×50'}
           </span>
         </div>
-        {onClickWatchAd && (
-          <button
-            type="button"
-            onClick={onClickWatchAd}
-            className="shrink-0 rounded-full bg-[#22C55E] px-2.5 py-1 font-display text-[11px] font-extrabold text-[#052E16] hover:brightness-105"
-          >
-            +{rewardCoinsAmount}
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-1.5">
+          {onRemoveAds1Hr && (
+            <button
+              type="button"
+              onClick={onRemoveAds1Hr}
+              className="inline-flex items-center gap-1 rounded-full bg-[#38BDF8] px-2.5 py-1 font-display text-[11px] font-extrabold text-[#082F49] hover:brightness-105"
+              title="Watch 1 Rewarded Ad to remove ads for 1 hour"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span>No Ads 1h</span>
+            </button>
+          )}
+          {onClickWatchAd && (
+            <button
+              type="button"
+              onClick={onClickWatchAd}
+              className="rounded-full bg-[#22C55E] px-2.5 py-1 font-display text-[11px] font-extrabold text-[#052E16] hover:brightness-105"
+            >
+              +{rewardCoinsAmount}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );
