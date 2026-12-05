@@ -779,6 +779,10 @@ export function getCampaignLevel(levelNumber: number): LevelData {
     };
   }
 
+  const bossTier: 'mini' | 'super' | undefined =
+    num >= 5 && num % 5 === 0 ? (num % 10 === 0 ? 'super' : 'mini') : undefined;
+  const isBoss = Boolean(bossTier);
+
   let data: LevelData;
   if (num === 1) {
     data = buildLevel1();
@@ -805,17 +809,20 @@ export function getCampaignLevel(levelNumber: number): LevelData {
       height: cfg.height,
       mask,
       arrows,
+      isBoss,
+      bossTier,
     };
   } else {
     // Infinite deterministic procedural levels for 25, 26, 27 ... ∞
     const seed = 3100 + num * 173;
     const shape = INFINITE_SHAPES[(num - 25) % INFINITE_SHAPES.length];
     const sizeCycle = [9, 10, 10, 11, 11, 12];
-    const dim = sizeCycle[(num - 25) % sizeCycle.length];
+    const baseDim = sizeCycle[(num - 25) % sizeCycle.length];
+    const dim = isBoss ? Math.min(12, baseDim + 1) : baseDim;
     const mask = buildMask(dim, dim, shape);
     const minLen = 3 + ((num % 2 === 0) ? 1 : 0);
-    const maxLen = Math.min(9, 6 + (num % 4));
-    const bendChance = 0.72 + ((num % 3) * 0.03);
+    const maxLen = Math.min(9, 6 + (num % 4) + (bossTier === 'super' ? 1 : 0));
+    const bendChance = Math.min(0.84, 0.72 + ((num % 3) * 0.03) + (isBoss ? 0.04 : 0));
     const arrows = generateSolvableArrows(
       dim,
       dim,
@@ -827,12 +834,14 @@ export function getCampaignLevel(levelNumber: number): LevelData {
     );
     data = {
       levelNumber: num,
-      name: `Stage ${num}`,
+      name: bossTier === 'super' ? `Super Boss ${num}` : isBoss ? `Boss Stage ${num}` : `Stage ${num}`,
       chapter: 'Masterwork',
       width: dim,
       height: dim,
       mask,
       arrows,
+      isBoss,
+      bossTier,
     };
   }
 

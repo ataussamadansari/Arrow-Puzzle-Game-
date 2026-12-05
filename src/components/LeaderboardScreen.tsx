@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { User } from 'firebase/auth';
-import { Crown, LogIn, RefreshCw, Trophy } from 'lucide-react';
+import { Crown, LogIn, RefreshCw, Share2, Trophy } from 'lucide-react';
 import { fetchTopLeaderboard } from '../firebase';
 import { LeaderboardEntry, SavedProgress } from '../game/types';
 import { BackCircleButton, PinkRibbon } from './Chrome';
@@ -11,6 +11,7 @@ interface LeaderboardScreenProps {
   authLoading: boolean;
   progress: SavedProgress;
   onSignIn: () => Promise<void>;
+  onShareRank: (rank: number | null, totalStars: number) => void;
   onBack: () => void;
 }
 
@@ -19,6 +20,7 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
   authLoading,
   progress,
   onSignIn,
+  onShareRank,
   onBack,
 }) => {
   const [entries, setEntries] = useState<LeaderboardEntry[]>([]);
@@ -224,11 +226,22 @@ export const LeaderboardScreen: React.FC<LeaderboardScreenProps> = ({
                 </p>
               </div>
             </div>
-            <div className="flex items-center gap-1 rounded-full bg-white/15 px-3 py-1">
-              <GlossyStar filled size={16} />
-              <span className="font-display font-mono-num text-sm font-extrabold text-[#FFE600]">
-                {myTotalStars}
-              </span>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1 rounded-full bg-white/15 px-3 py-1">
+                <GlossyStar filled size={16} />
+                <span className="font-display font-mono-num text-sm font-extrabold text-[#FFE600]">
+                  {myTotalStars}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onShareRank(myRank, myTotalStars)}
+                aria-label="Share your leaderboard rank"
+                className="inline-flex h-8 items-center gap-1 rounded-full bg-[#22C55E] px-2.5 font-display text-xs font-extrabold text-[#052E16] shadow-xs hover:brightness-105"
+              >
+                <Share2 className="h-3.5 w-3.5 stroke-[2.8]" />
+                <span>Share</span>
+              </button>
             </div>
           </div>
         </div>

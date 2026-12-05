@@ -2,13 +2,16 @@ import React, { useEffect, useState } from 'react';
 import {
   ChevronRight,
   Clock,
+  Crown,
   Film,
+  Flame,
   Home,
   Mail,
   Music,
   Palette,
   Play,
   RotateCcw,
+  Share2,
   Shield,
   ShieldCheck,
   Smartphone,
@@ -16,6 +19,7 @@ import {
   Volume2,
   X,
 } from 'lucide-react';
+import { getStreakBonusInfo } from '../game/streak';
 import { AppConfig, LevelData, MascotSkinId, SavedProgress } from '../game/types';
 import {
   CandyToggle,
@@ -156,11 +160,14 @@ interface VictoryModalProps {
   mascotSkin: MascotSkinId;
   heartsRemaining: number;
   coinsEarned: number;
+  bossBonusCoins?: number;
+  winStreak?: number;
   chestProgress: number; // 1..5
   chestBonusAwarded: boolean;
   hasNextLevel: boolean;
   onNextLevel: () => void;
   onReplay: () => void;
+  onShare: () => void;
 }
 
 export const VictoryModal: React.FC<VictoryModalProps> = ({
@@ -168,14 +175,24 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   mascotSkin,
   heartsRemaining,
   coinsEarned,
+  bossBonusCoins = 0,
+  winStreak = 0,
   chestProgress,
   chestBonusAwarded,
   hasNextLevel,
   onNextLevel,
   onReplay,
+  onShare,
 }) => {
   const stars = Math.max(1, Math.min(3, heartsRemaining));
   const shownChest = chestBonusAwarded ? 5 : chestProgress;
+  const streakInfo = getStreakBonusInfo(winStreak);
+  const ribbonTitle =
+    level.bossTier === 'super'
+      ? 'Super Boss!'
+      : level.isBoss
+      ? 'Boss Clear!'
+      : 'Amazing!';
 
   return (
     <div
@@ -186,7 +203,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
     >
       <div className="animate-pop-in relative w-full max-w-sm pt-6">
         <div className="absolute left-1/2 top-0 z-20 -translate-x-1/2">
-          <PinkRibbon title="Amazing!" withTails />
+          <PinkRibbon title={ribbonTitle} withTails />
         </div>
 
         <div className="card-glossy flex flex-col items-center rounded-[34px] px-5 pb-6 pt-12 text-center">
@@ -201,17 +218,37 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           <ArrowMascot
             skin={mascotSkin}
             pose="celebrating"
-            size={142}
+            size={134}
             className="my-1"
           />
 
-          {/* +100 Coins Cream Capsule */}
-          <div className="mb-3 inline-flex items-center gap-2 rounded-full border-2 border-[#FFDCA8] bg-gradient-to-b from-[#FFFBF2] to-[#FFEBD1] px-5 py-1.5 shadow-inner">
+          {/* +Coins Cream Capsule */}
+          <div className="mb-2 inline-flex items-center gap-2 rounded-full border-2 border-[#FFDCA8] bg-gradient-to-b from-[#FFFBF2] to-[#FFEBD1] px-5 py-1.5 shadow-inner">
             <GoldCoin size={28} />
             <span className="font-display font-mono-num text-2xl font-extrabold text-[#6B2D00]">
               +{coinsEarned}
             </span>
           </div>
+
+          {/* Boss Bonus & Win Streak Multiplier Chips */}
+          {(bossBonusCoins > 0 || winStreak >= 2) && (
+            <div className="mb-3 flex flex-wrap items-center justify-center gap-1.5">
+              {bossBonusCoins > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#D97706] to-[#DC2626] px-2.5 py-0.5 font-display text-[11px] font-extrabold text-white shadow-xs">
+                  <Crown className="h-3 w-3 fill-[#FDE047] text-[#FDE047]" />
+                  <span>Boss Bonus +{bossBonusCoins}</span>
+                </span>
+              )}
+              {winStreak >= 2 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#EA580C] to-[#F59E0B] px-2.5 py-0.5 font-display text-[11px] font-extrabold text-white shadow-xs">
+                  <Flame className="h-3 w-3 fill-[#FDE047] text-[#FDE047]" />
+                  <span>
+                    {winStreak} Streak · {streakInfo.multiplier}×
+                  </span>
+                </span>
+              )}
+            </div>
+          )}
 
           {/* Treasure Chest Progress Bar (3/5) */}
           <div className="mb-5 flex w-full items-center gap-2 px-1">
@@ -246,14 +283,24 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             <ChevronRight className="h-6 w-6 stroke-[3.5]" />
           </button>
 
-          <button
-            type="button"
-            onClick={onReplay}
-            className="btn-candy-sky mt-3 flex h-11 w-44 items-center justify-center gap-2 rounded-full font-display text-lg font-bold whitespace-nowrap"
-          >
-            <RotateCcw className="h-4 w-4 stroke-[3]" />
-            <span>Replay</span>
-          </button>
+          <div className="mt-3 flex w-full max-w-[260px] items-center gap-2.5">
+            <button
+              type="button"
+              onClick={onReplay}
+              className="btn-candy-sky flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full font-display text-base font-bold whitespace-nowrap"
+            >
+              <RotateCcw className="h-4 w-4 stroke-[3]" />
+              <span>Replay</span>
+            </button>
+            <button
+              type="button"
+              onClick={onShare}
+              className="btn-candy-green flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full font-display text-base font-extrabold whitespace-nowrap"
+            >
+              <Share2 className="h-4 w-4 stroke-[2.8]" />
+              <span>Share</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -267,6 +314,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
 interface OutOfLivesModalProps {
   coins: number;
   refillCost: number;
+  winStreak?: number;
   rewardedAdsEnabled: boolean;
   onRefillFree: () => void;
   onRefillWithCoins: () => void;
@@ -276,6 +324,7 @@ interface OutOfLivesModalProps {
 export const OutOfLivesModal: React.FC<OutOfLivesModalProps> = ({
   coins,
   refillCost,
+  winStreak = 0,
   rewardedAdsEnabled,
   onRefillFree,
   onRefillWithCoins,
@@ -311,11 +360,18 @@ export const OutOfLivesModal: React.FC<OutOfLivesModalProps> = ({
 
         <div className="card-glossy flex flex-col items-center rounded-[34px] px-5 pb-6 pt-12 text-center">
           {/* 3 Large Glossy Pink Hearts */}
-          <div className="mb-4 flex items-center justify-center gap-3">
+          <div className="mb-3 flex items-center justify-center gap-3">
             <GlossyHeart filled={false} size={58} />
             <GlossyHeart filled={false} size={58} />
             <GlossyHeart filled={false} size={58} />
           </div>
+
+          {winStreak >= 2 && (
+            <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border-2 border-[#FED7AA] bg-gradient-to-r from-[#FFF7ED] to-[#FFEDD5] px-3.5 py-1 font-display text-xs font-extrabold text-[#C2410C]">
+              <Flame className="h-4 w-4 fill-[#F97316] text-[#EA580C]" />
+              <span>Refill to keep your {winStreak} Win Streak!</span>
+            </div>
+          )}
 
           <p className="font-display text-lg font-bold text-[#6D35B5]">
             Refill in
@@ -461,8 +517,12 @@ export const PausedModal: React.FC<PausedModalProps> = ({
 
 function formatAdFreeCountdown(ms: number): string {
   const totalSec = Math.max(0, Math.ceil(ms / 1000));
-  const mins = Math.floor(totalSec / 60);
+  const hrs = Math.floor(totalSec / 3600);
+  const mins = Math.floor((totalSec % 3600) / 60);
   const secs = totalSec % 60;
+  if (hrs > 0) {
+    return `${hrs}h ${String(mins).padStart(2, '0')}m`;
+  }
   return `${String(mins).padStart(2, '0')}m ${String(secs).padStart(2, '0')}s`;
 }
 
@@ -478,6 +538,7 @@ interface SettingsModalProps {
   onOpenThemes: () => void;
   onOpenRateUs: () => void;
   onOpenLegal: () => void;
+  onOpenAdPrivacy: () => void;
   onOpenAdmin: () => void;
   onClose: () => void;
 }
@@ -494,10 +555,23 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onOpenThemes,
   onOpenRateUs,
   onOpenLegal,
+  onOpenAdPrivacy,
   onOpenAdmin,
   onClose,
 }) => {
   const isAdFreeActive = adFreeRemainingMs > 0;
+  const [secretTaps, setSecretTaps] = useState(0);
+
+  const handleSecretTitleTap = () => {
+    const next = secretTaps + 1;
+    if (next >= 5) {
+      setSecretTaps(0);
+      onOpenAdmin();
+    } else {
+      setSecretTaps(next);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#004E9A]/45 p-4"
@@ -509,7 +583,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         {/* Pink Header Bar */}
         <div className="flex items-center justify-between bg-gradient-to-b from-[#FF6CC0] via-[#FF3497] to-[#E01479] px-5 py-3.5 shadow-[inset_0_3px_2px_rgba(255,255,255,0.5)]">
           <span className="w-8" aria-hidden="true" />
-          <h2 className="font-display text-2xl font-bold text-white text-stroke-pink">
+          <h2
+            onClick={handleSecretTitleTap}
+            className="font-display select-none text-2xl font-bold text-white text-stroke-pink"
+          >
             Settings
           </h2>
           <button
@@ -662,24 +739,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <ChevronRight className="h-5 w-5 stroke-[3] text-[#1E1B4B]" />
           </button>
 
-          {/* Admin Panel Entry */}
-          <button
-            type="button"
-            onClick={onOpenAdmin}
-            className={`flex items-center justify-between rounded-2xl px-4 py-3 text-left transition-colors ${
-              isAdmin
-                ? 'border-2 border-[#38BDF8] bg-[#E0F2FE] hover:bg-[#BAE6FD]'
-                : 'bg-[#F1F5F9] hover:bg-[#E2E8F0]'
-            }`}
-          >
-            <div className="flex items-center gap-3">
-              <Shield className="h-6 w-6 text-[#0284C7]" />
-              <span className="font-display text-lg font-bold text-[#0F172A]">
-                Admin Panel
-              </span>
-            </div>
-            <ChevronRight className="h-5 w-5 stroke-[3] text-[#0F172A]" />
-          </button>
+          {/* AdMob UMP / Ad Privacy Choices (Required by Play Store & AdMob GDPR policy) */}
+          {appConfig.adsEnabled && (
+            <button
+              type="button"
+              onClick={onOpenAdPrivacy}
+              className="flex items-center justify-between rounded-2xl bg-[#EFE9F5] px-4 py-3 text-left transition-colors hover:bg-[#E5DCF0]"
+            >
+              <div className="flex items-center gap-3">
+                <Shield className="h-6 w-6 text-[#0284C7]" />
+                <span className="font-display text-lg font-bold text-[#1E1B4B]">
+                  Ad Privacy &amp; Consent
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 stroke-[3] text-[#1E1B4B]" />
+            </button>
+          )}
+
+          {/* Admin Panel Entry — visible ONLY to authenticated Admins */}
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={onOpenAdmin}
+              className="flex items-center justify-between rounded-2xl border-2 border-[#38BDF8] bg-[#E0F2FE] px-4 py-3 text-left transition-colors hover:bg-[#BAE6FD]"
+            >
+              <div className="flex items-center gap-3">
+                <Shield className="h-6 w-6 text-[#0284C7]" />
+                <span className="font-display text-lg font-bold text-[#0F172A]">
+                  Admin Panel
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 stroke-[3] text-[#0F172A]" />
+            </button>
+          )}
         </div>
       </div>
 

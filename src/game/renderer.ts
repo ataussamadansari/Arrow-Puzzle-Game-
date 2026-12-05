@@ -1,4 +1,5 @@
 import { cellKey } from './generator';
+import { getPremiumThemeSpec, PremiumThemeId } from './premiumThemes';
 import {
   ArrowData,
   ArrowThemeId,
@@ -76,9 +77,12 @@ export class ArrowBoardEngine {
   private level: LevelData | null = null;
   private activeArrows: ArrowData[] = [];
   private arrowTheme: ArrowThemeId = 'behance';
+  private customArrowPalette: string[] | null = null;
+  private premiumTheme: PremiumThemeId | null = null;
   private gameMode: GameMode = 'arrow_out';
   private showSightline: boolean = false;
   private hint: HintState | null = null;
+  private tutorialArrowId: number | null = null;
   private interactive: boolean = true;
 
   private escaping: EscapingAnim[] = [];
@@ -165,15 +169,27 @@ export class ArrowBoardEngine {
 
   public setVisualOptions(options: {
     arrowTheme: ArrowThemeId;
+    customArrowPalette?: string[] | null;
+    premiumTheme?: PremiumThemeId | null;
     gameMode: GameMode;
     showSightline: boolean;
     hint: HintState | null;
+    tutorialArrowId?: number | null;
     interactive: boolean;
   }) {
     this.arrowTheme = options.arrowTheme;
+    if (options.customArrowPalette !== undefined) {
+      this.customArrowPalette = options.customArrowPalette;
+    }
+    if (options.premiumTheme !== undefined) {
+      this.premiumTheme = options.premiumTheme;
+    }
     this.gameMode = options.gameMode;
     this.showSightline = options.showSightline;
     this.hint = options.hint;
+    if (options.tutorialArrowId !== undefined) {
+      this.tutorialArrowId = options.tutorialArrowId;
+    }
     this.interactive = options.interactive;
   }
 
@@ -502,8 +518,12 @@ export class ArrowBoardEngine {
   }
 
   private getArrowColor(arrow: ArrowData): string {
+    const premiumSpec = getPremiumThemeSpec(this.premiumTheme);
     const palette =
-      ARROW_THEME_PALETTES[this.arrowTheme] ?? ARROW_THEME_PALETTES.behance;
+      premiumSpec?.arrowPalette ??
+      this.customArrowPalette ??
+      ARROW_THEME_PALETTES[this.arrowTheme] ??
+      ARROW_THEME_PALETTES.behance;
     return palette[arrow.colorIndex % palette.length];
   }
 
@@ -685,6 +705,15 @@ export class ArrowBoardEngine {
 
     this.drawParticles(ctx);
 
+    if (this.tutorialArrowId !== null && this.interactive) {
+      const tutorialArrow = this.activeArrows.find(
+        (a) => a.id === this.tutorialArrowId
+      );
+      if (tutorialArrow) {
+        this.drawTutorialHand(ctx, tutorialArrow);
+      }
+    }
+
     ctx.restore();
     ctx.restore();
   }
@@ -698,30 +727,60 @@ export class ArrowBoardEngine {
     const h = this.level.height * this.cellSize + pad * 2;
     const radius = Math.min(30, Math.max(18, this.cellSize * 0.42));
 
+    const isBoss = Boolean(this.level.isBoss);
+    const isSuperBoss = this.level.bossTier === 'super';
+    const premiumSpec = getPremiumThemeSpec(this.premiumTheme);
+
     ctx.save();
-    // Chunky 3D soft-blue bottom lip matching the glossy Behance card style
-    ctx.fillStyle = 'rgba(175, 224, 255, 0.92)';
+    // Chunky 3D bottom lip (Boss gold/crimson or active Premium Theme or default soft-blue)
+    ctx.fillStyle = isSuperBoss
+      ? 'rgba(245, 158, 11, 0.95)'
+      : isBoss
+      ? 'rgba(251, 113, 133, 0.92)'
+      : premiumSpec
+      ? premiumSpec.boardLip
+      : 'rgba(175, 224, 255, 0.92)';
     this.roundRectPath(ctx, x, y + 6, w, h, radius);
     ctx.fill();
 
-    // Crisp glossy white card face
-    ctx.shadowColor = 'rgba(0, 74, 153, 0.22)';
-    ctx.shadowBlur = 24;
+    // Crisp glossy card face
+    ctx.shadowColor = isSuperBoss
+      ? 'rgba(217, 119, 6, 0.34)'
+      : isBoss
+      ? 'rgba(225, 29, 72, 0.28)'
+      : premiumSpec
+      ? premiumSpec.boardShadow
+      : 'rgba(0, 74, 153, 0.22)';
+    ctx.shadowBlur = premiumSpec?.isDarkBoard ? 30 : 24;
     ctx.shadowOffsetY = 10;
-    ctx.fillStyle = '#FFFFFF';
+    ctx.fillStyle = premiumSpec
+      ? premiumSpec.boardFace
+      : isSuperBoss
+      ? '#FFFDF5'
+      : isBoss
+      ? '#FFF9FA'
+      : '#FFFFFF';
     this.roundRectPath(ctx, x, y, w, h, radius);
     ctx.fill();
 
     ctx.shadowColor = 'transparent';
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.lineWidth = isBoss || premiumSpec ? 3.5 : 3;
+    ctx.strokeStyle = isSuperBoss
+      ? 'rgba(250, 204, 21, 0.95)'
+      : isBoss
+      ? 'rgba(251, 113, 133, 0.85)'
+      : premiumSpec
+      ? premiumSpec.boardBorder
+      : 'rgba(255, 255, 255, 0.95)';
     ctx.stroke();
 
-    // Soft lavender-blue dot matrix matching Screenshot 8 "Arrow Out"
+    // Dot matrix matching theme
     const dotRadius = Math.max(2, Math.min(3.2, this.cellSize * 0.055));
 
     if (this.showSightline) {
-      ctx.strokeStyle = 'rgba(139, 92, 246, 0.14)';
+      ctx.strokeStyle = premiumSpec
+        ? premiumSpec.gridLineColor
+        : 'rgba(139, 92, 246, 0.14)';
       ctx.lineWidth = 1;
       for (let gx = 0; gx <= this.level.width; gx++) {
         const px = this.boardOriginX + gx * this.cellSize;
@@ -739,12 +798,13 @@ export class ArrowBoardEngine {
       }
     }
 
+    const dotFill = premiumSpec ? premiumSpec.dotColor : '#D7E2FA';
     for (let gy = 0; gy < this.level.height; gy++) {
       for (let gx = 0; gx < this.level.width; gx++) {
         if (!this.level.mask[gy][gx]) continue;
         const cx = this.boardOriginX + (gx + 0.5) * this.cellSize;
         const cy = this.boardOriginY + (gy + 0.5) * this.cellSize;
-        ctx.fillStyle = '#D7E2FA';
+        ctx.fillStyle = dotFill;
         ctx.beginPath();
         ctx.arc(cx, cy, dotRadius, 0, Math.PI * 2);
         ctx.fill();
@@ -924,12 +984,19 @@ export class ArrowBoardEngine {
       ctx.restore();
     }
 
-    // Soft playful drop shadow
-    ctx.shadowColor = style.isHovered
-      ? 'rgba(74, 28, 136, 0.28)'
-      : 'rgba(74, 28, 136, 0.15)';
-    ctx.shadowBlur = style.isHovered ? 12 : 6;
-    ctx.shadowOffsetY = style.isHovered ? 4 : 2.5;
+    // Luminous neon/gold bloom for dark Premium Themes, or playful drop shadow for standard themes
+    const premiumSpec = getPremiumThemeSpec(this.premiumTheme);
+    if (premiumSpec?.arrowGlow) {
+      ctx.shadowColor = ink;
+      ctx.shadowBlur = style.isHovered ? 20 : 12;
+      ctx.shadowOffsetY = 0;
+    } else {
+      ctx.shadowColor = style.isHovered
+        ? 'rgba(74, 28, 136, 0.28)'
+        : 'rgba(74, 28, 136, 0.15)';
+      ctx.shadowBlur = style.isHovered ? 12 : 6;
+      ctx.shadowOffsetY = style.isHovered ? 4 : 2.5;
+    }
 
     ctx.strokeStyle = ink;
     ctx.lineWidth = style.isHovered ? strokeW * 1.12 : strokeW;
@@ -1058,6 +1125,155 @@ export class ArrowBoardEngine {
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.restore();
+  }
+
+  private drawTutorialHand(ctx: CanvasRenderingContext2D, arrow: ArrowData) {
+    if (!this.level) return;
+    const head = arrow.cells[arrow.cells.length - 1];
+    const cx = this.boardOriginX + (head.x + 0.5) * this.cellSize;
+    const cy = this.boardOriginY + (head.y + 0.5) * this.cellSize;
+
+    // 1. Subtle animated escape direction ray so new players see where the arrow glides
+    const rayLen = this.cellSize * 1.45;
+    const endX = cx + arrow.dir.dx * rayLen;
+    const endY = cy + arrow.dir.dy * rayLen;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(16, 185, 129, 0.72)';
+    ctx.lineWidth = Math.max(3, this.cellSize * 0.085);
+    ctx.lineCap = 'round';
+    ctx.setLineDash([this.cellSize * 0.16, this.cellSize * 0.14]);
+    ctx.lineDashOffset = this.reducedMotion ? 0 : -this.clock * this.cellSize * 1.35;
+    ctx.beginPath();
+    ctx.moveTo(cx + arrow.dir.dx * this.cellSize * 0.28, cy + arrow.dir.dy * this.cellSize * 0.28);
+    ctx.lineTo(endX, endY);
+    ctx.stroke();
+    ctx.restore();
+
+    // 2. Tap rhythm: smooth lift & crisp press down
+    const cycle = this.reducedMotion ? 0.35 : (this.clock * 1.15) % 1;
+    // Press peaks around cycle = 0.42
+    let pressAmount = 0;
+    if (cycle < 0.42) {
+      const t = cycle / 0.42;
+      pressAmount = Math.sin(t * Math.PI * 0.5);
+    } else if (cycle < 0.72) {
+      const t = (cycle - 0.42) / 0.3;
+      pressAmount = 1 - Math.sin(t * Math.PI * 0.5);
+    }
+    const lift = 1 - pressAmount;
+
+    // 3. Expanding emerald/gold tap ripples triggered right after finger contact
+    const rippleT = this.reducedMotion ? 0.4 : (cycle - 0.35 + 1) % 1;
+    if (rippleT < 0.65) {
+      const p = rippleT / 0.65;
+      const r1 = this.cellSize * (0.2 + p * 0.62);
+      const a1 = (1 - p) * 0.85;
+      ctx.save();
+      ctx.strokeStyle = `rgba(16, 185, 129, ${a1})`;
+      ctx.lineWidth = Math.max(2.5, this.cellSize * 0.065);
+      ctx.beginPath();
+      ctx.arc(cx, cy, r1, 0, Math.PI * 2);
+      ctx.stroke();
+
+      if (p > 0.18) {
+        const p2 = (p - 0.18) / 0.82;
+        const r2 = this.cellSize * (0.16 + p2 * 0.44);
+        ctx.strokeStyle = `rgba(255, 200, 0, ${(1 - p2) * 0.8})`;
+        ctx.lineWidth = Math.max(2, this.cellSize * 0.05);
+        ctx.beginPath();
+        ctx.arc(cx, cy, r2, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Soft target dot directly under fingertip
+    ctx.save();
+    ctx.fillStyle = `rgba(16, 185, 129, ${0.22 + pressAmount * 0.3})`;
+    ctx.beginPath();
+    ctx.arc(cx, cy, this.cellSize * (0.18 + pressAmount * 0.08), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // 4. Glossy cartoon white-gloved tapping hand pointing directly at (cx, cy)
+    const handScale = Math.max(0.75, Math.min(1.25, this.cellSize / 54)) * (1 - pressAmount * 0.09);
+    const offsetDist = (6 + lift * 13) * handScale;
+    const handX = cx + offsetDist * 0.72;
+    const handY = cy + offsetDist * 0.92;
+
+    ctx.save();
+    ctx.translate(handX, handY);
+    ctx.rotate(-0.34 - lift * 0.12);
+    ctx.scale(handScale, handScale);
+
+    ctx.shadowColor = 'rgba(15, 23, 42, 0.34)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetX = 3;
+    ctx.shadowOffsetY = 6 + lift * 4;
+
+    // Glove silhouette (index finger pointing to (0, 0), palm + folded fingers below)
+    ctx.beginPath();
+    // Index finger tip near (0, 0)
+    ctx.moveTo(-5, 6);
+    ctx.quadraticCurveTo(-5, -2, 0, -2);
+    ctx.quadraticCurveTo(5, -2, 5, 6);
+    ctx.lineTo(5.5, 18);
+    // Middle finger bump
+    ctx.quadraticCurveTo(10.5, 16, 12.5, 20);
+    // Ring finger bump
+    ctx.quadraticCurveTo(16.5, 19, 18, 24);
+    // Pinky bump
+    ctx.quadraticCurveTo(21.5, 24, 21, 30);
+    // Right palm edge down to wrist
+    ctx.quadraticCurveTo(20.5, 40, 14, 44);
+    ctx.lineTo(-4, 44);
+    // Left palm + thumb tucked on left side
+    ctx.quadraticCurveTo(-13, 39, -15, 31);
+    ctx.quadraticCurveTo(-18, 24, -13, 21);
+    ctx.quadraticCurveTo(-9, 19, -5.5, 23);
+    ctx.closePath();
+
+    const gloveGrad = ctx.createLinearGradient(-12, 0, 20, 44);
+    gloveGrad.addColorStop(0, '#FFFFFF');
+    gloveGrad.addColorStop(0.7, '#F1F7FF');
+    gloveGrad.addColorStop(1, '#DCEBFF');
+    ctx.fillStyle = gloveGrad;
+    ctx.fill();
+
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = 2.6;
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = '#1E293B';
+    ctx.stroke();
+
+    // Subtle finger crease strokes
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.6;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(5.5, 19);
+    ctx.lineTo(5.5, 27);
+    ctx.moveTo(12, 21);
+    ctx.lineTo(11.5, 28);
+    ctx.moveTo(17.5, 25);
+    ctx.lineTo(16.8, 30.5);
+    ctx.stroke();
+
+    // Vibrant arcade blue wristband cuff
+    ctx.fillStyle = '#0EA5E9';
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 2.4;
+    this.roundRectPath(ctx, -6, 42, 22, 9.5, 4);
+    ctx.fill();
+    ctx.stroke();
+
+    // Golden cuff button highlight
+    ctx.fillStyle = '#FACC15';
+    ctx.beginPath();
+    ctx.arc(10.5, 46.8, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+
     ctx.restore();
   }
 

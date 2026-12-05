@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
-import { Lock, Play, Trophy } from 'lucide-react';
+import { Crown, Lock, Play, Trophy } from 'lucide-react';
 import { LEVEL_CONFIGS } from '../game/generator';
+import { getBossTierForLevel } from '../game/streak';
 import { SavedProgress } from '../game/types';
 import { BackCircleButton, PinkRibbon } from './Chrome';
 import { GlossyStar } from './GameArt';
@@ -135,13 +136,24 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
             // Strict progression: ONLY levels <= highestUnlocked are unlocked; next levels remain locked
             const isLocked = levelNumber > progress.highestUnlocked;
             const earnedStars = rec?.bestStars ?? 0;
+            const bossTier = getBossTierForLevel(levelNumber);
+            const isBoss = bossTier !== null;
+            const isSuperBoss = bossTier === 'super';
 
             const discClasses = isLocked
-              ? 'from-[#D6DDE6] via-[#B4C0CE] to-[#94A3B8] border-[#7D8C9E]'
+              ? isBoss
+                ? 'from-[#9F1239] via-[#881337] to-[#4C0519] border-[#3B0712]'
+                : 'from-[#D6DDE6] via-[#B4C0CE] to-[#94A3B8] border-[#7D8C9E]'
+              : isSuperBoss && !isCompleted
+              ? 'from-[#FDE047] via-[#F59E0B] to-[#B45309] border-[#78350F]'
+              : isBoss && !isCompleted
+              ? 'from-[#FB7185] via-[#E11D48] to-[#9F1239] border-[#881337]'
               : isCurrent && !isCompleted
               ? 'from-[#FFF04A] via-[#FFCA00] to-[#F59200] border-[#D97706]'
               : isCompleted
-              ? 'from-[#3BF58D] via-[#0CD465] to-[#00A84C] border-[#009441]'
+              ? isBoss
+                ? 'from-[#FACC15] via-[#10B981] to-[#047857] border-[#065F46]'
+                : 'from-[#3BF58D] via-[#0CD465] to-[#00A84C] border-[#009441]'
               : 'from-[#FFF04A] via-[#FFCA00] to-[#F59200] border-[#D97706]';
 
             return (
@@ -158,7 +170,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
                   top: `${yPx}px`,
                   transform: 'translate(-50%, -50%)',
                 }}
-                aria-label={`Level ${levelNumber}: ${name}${
+                aria-label={`Level ${levelNumber}${isSuperBoss ? ' Super Boss' : isBoss ? ' Boss' : ''}: ${name}${
                   isLocked
                     ? ' (Locked)'
                     : isCompleted
@@ -169,9 +181,25 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
                   isLocked ? 'cursor-not-allowed opacity-95' : 'cursor-pointer'
                 }`}
               >
+                {/* Boss / Super Boss Crown Tag */}
+                {isBoss && (
+                  <span
+                    className={`relative z-20 -mb-2.5 inline-flex items-center gap-1 rounded-full border-2 border-white px-2.5 py-0.5 font-display text-[10px] font-extrabold uppercase tracking-wide text-white shadow-md ${
+                      isSuperBoss
+                        ? 'bg-gradient-to-r from-[#D97706] via-[#EA580C] to-[#DC2626]'
+                        : 'bg-gradient-to-r from-[#E11D48] to-[#BE123C]'
+                    }`}
+                  >
+                    <Crown className="h-3 w-3 fill-[#FDE047] text-[#FDE047]" />
+                    <span>{isSuperBoss ? 'Super Boss' : 'Boss'}</span>
+                  </span>
+                )}
+
                 {/* White 3D Rim Pedestal (z-0 so stars cleanly sit in front with z-10!) */}
                 <div
-                  className={`relative z-0 flex h-[62px] w-[84px] items-center justify-center rounded-[999px] border-[4px] border-white bg-white shadow-[0_7px_0_#C7DDF2,0_12px_18px_rgba(0,68,140,0.25)] transition-transform ${
+                  className={`relative z-0 flex items-center justify-center rounded-[999px] border-[4px] bg-white shadow-[0_7px_0_#C7DDF2,0_12px_18px_rgba(0,68,140,0.25)] transition-transform ${
+                    isBoss ? 'h-[66px] w-[92px] border-[#FDE047]' : 'h-[62px] w-[84px] border-white'
+                  } ${
                     !isLocked
                       ? 'group-hover:scale-108 group-active:translate-y-1'
                       : ''
@@ -224,15 +252,25 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
         </div>
       </div>
 
-      {/* Bottom Gold CTA: Play Level N */}
+      {/* Bottom Gold CTA: Play Level N (or Boss Level N) */}
       <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center bg-gradient-to-t from-[#008EFF] via-[#009BFF]/75 to-transparent px-5 pb-4 pt-8">
         <button
           type="button"
           onClick={() => onSelectLevel(currentLevel)}
           className="btn-candy-gold pointer-events-auto flex h-14 w-full max-w-[320px] items-center justify-center gap-3 rounded-full text-2xl font-extrabold whitespace-nowrap"
         >
-          <Play className="h-7 w-7 fill-[#6B2D00] text-[#6B2D00]" />
-          <span className="font-display">Play Level {currentLevel}</span>
+          {getBossTierForLevel(currentLevel) ? (
+            <Crown className="h-7 w-7 fill-[#B91C1C] text-[#7F1D1D]" />
+          ) : (
+            <Play className="h-7 w-7 fill-[#6B2D00] text-[#6B2D00]" />
+          )}
+          <span className="font-display">
+            {getBossTierForLevel(currentLevel) === 'super'
+              ? `Super Boss ${currentLevel}`
+              : getBossTierForLevel(currentLevel) === 'mini'
+              ? `Boss Level ${currentLevel}`
+              : `Play Level ${currentLevel}`}
+          </span>
         </button>
       </div>
     </div>

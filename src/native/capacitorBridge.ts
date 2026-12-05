@@ -4,6 +4,7 @@ import { Haptics, ImpactStyle, NotificationType } from '@capacitor/haptics';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import {
   AdMob,
+  AdmobConsentStatus,
   BannerAdPosition,
   BannerAdSize,
   RewardAdPluginEvents,
@@ -83,6 +84,60 @@ export function triggerNativeHaptic(
 }
 
 /* -------------------------------------------------------------------------- */
+/* Google AdMob UMP Consent (GDPR / EU / UK Compliance)                       */
+/* -------------------------------------------------------------------------- */
+
+export interface NativeConsentResult {
+  handledByNativeUmp: boolean;
+  canRequestAds: boolean;
+  privacyOptionsRequired: boolean;
+}
+
+export async function requestNativeAdConsent(): Promise<NativeConsentResult> {
+  if (!isNativeApp()) {
+    return {
+      handledByNativeUmp: false,
+      canRequestAds: true,
+      privacyOptionsRequired: false,
+    };
+  }
+
+  try {
+    let info = await AdMob.requestConsentInfo();
+    if (
+      info.isConsentFormAvailable &&
+      info.status === AdmobConsentStatus.REQUIRED
+    ) {
+      info = await AdMob.showConsentForm();
+    }
+    return {
+      handledByNativeUmp: true,
+      canRequestAds: info.canRequestAds !== false,
+      privacyOptionsRequired:
+        String(info.privacyOptionsRequirementStatus) === 'REQUIRED',
+    };
+  } catch (err) {
+    console.warn('Native AdMob UMP consent check failed:', err);
+    return {
+      handledByNativeUmp: false,
+      canRequestAds: true,
+      privacyOptionsRequired: false,
+    };
+  }
+}
+
+export async function openNativePrivacyOptions(): Promise<boolean> {
+  if (!isNativeApp()) return false;
+  try {
+    await AdMob.showPrivacyOptionsForm();
+    return true;
+  } catch (err) {
+    console.warn('Native AdMob privacy options form unavailable:', err);
+    return false;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
 /* Native Google AdMob SDK Bridge                                             */
 /* -------------------------------------------------------------------------- */
 
@@ -91,6 +146,7 @@ let initializedForTesting: boolean | null = null;
 let bannerVisible = false;
 let activeBannerAdId = '';
 let activeBannerTesting: boolean | null = null;
+let activeBannerNpa: boolean | null = null;
 
 export async function ensureNativeAdMobReady(
   isTesting: boolean
@@ -112,7 +168,8 @@ export async function ensureNativeAdMobReady(
 
 export async function showNativeBannerAd(
   adId: string,
-  isTesting: boolean
+  isTesting: boolean,
+  npa: boolean = false
 ): Promise<boolean> {
   if (!isNativeApp() || !adId) return false;
   const ready = await ensureNativeAdMobReady(isTesting);
@@ -121,7 +178,8 @@ export async function showNativeBannerAd(
     if (
       bannerVisible &&
       activeBannerAdId === adId &&
-      activeBannerTesting === isTesting
+      activeBannerTesting === isTesting &&
+      activeBannerNpa === npa
     ) {
       return true;
     }
@@ -134,10 +192,12 @@ export async function showNativeBannerAd(
       position: BannerAdPosition.BOTTOM_CENTER,
       margin: 0,
       isTesting,
+      npa,
     });
     bannerVisible = true;
     activeBannerAdId = adId;
     activeBannerTesting = isTesting;
+    activeBannerNpa = npa;
     return true;
   } catch (err) {
     console.warn('Native AdMob showBanner failed:', err);
@@ -155,12 +215,14 @@ export async function hideNativeBannerAd(): Promise<void> {
     bannerVisible = false;
     activeBannerAdId = '';
     activeBannerTesting = null;
+    activeBannerNpa = null;
   }
 }
 
 export async function showNativeInterstitialAd(
   adId: string,
-  isTesting: boolean
+  isTesting: boolean,
+  npa: boolean = false
 ): Promise<boolean> {
   if (!isNativeApp() || !adId) return false;
   const ready = await ensureNativeAdMobReady(isTesting);
@@ -169,6 +231,7 @@ export async function showNativeInterstitialAd(
     await AdMob.prepareInterstitial({
       adId,
       isTesting,
+      npa,
     });
     await AdMob.showInterstitial();
     return true;
@@ -180,7 +243,8 @@ export async function showNativeInterstitialAd(
 
 export async function showNativeRewardedAd(
   adId: string,
-  isTesting: boolean
+  isTesting: boolean,
+  npa: boolean = false
 ): Promise<{ shown: boolean; rewarded: boolean }> {
   if (!isNativeApp() || !adId) {
     return { shown: false, rewarded: false };
@@ -202,6 +266,7 @@ export async function showNativeRewardedAd(
     await AdMob.prepareRewardVideoAd({
       adId,
       isTesting,
+      npa,
     });
     await AdMob.showRewardVideoAd();
     return { shown: true, rewarded };

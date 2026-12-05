@@ -1,23 +1,34 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { onAuthStateChanged, User } from 'firebase/auth';
-import { Shield, Wrench } from 'lucide-react';
+import { Hand, Wrench, X } from 'lucide-react';
 import { AdminPanelScreen } from './components/AdminPanelScreen';
 import { FloatingArrowsBackdrop } from './components/GameArt';
-import { GameHUD } from './components/GameHUD';
+import {
+  AUTO_CLEAR_COST,
+  GameHUD,
+  SHIELD_BOOSTER_COST,
+} from './components/GameHUD';
 import {
   DailyRewardModal,
   LegalModal,
   OutOfLivesModal,
   PausedModal,
   RateUsModal,
-  RewardsModal,
   SettingsModal,
   VictoryModal,
 } from './components/GameModals';
 import { HomeScreen } from './components/HomeScreen';
 import { JourneyScreen } from './components/JourneyScreen';
+import {
+  AdConsentChoice,
+  AdConsentModal,
+  SplashScreenOverlay,
+} from './components/LaunchOverlays';
 import { LeaderboardScreen } from './components/LeaderboardScreen';
+import { MissionsModal } from './components/MissionsModal';
 import { ModeSelectScreen } from './components/ModeSelectScreen';
+import { ShareCardModal } from './components/ShareCardModal';
+import { AD_FREE_24H_COIN_COST, StoreModal } from './components/StoreModal';
 import {
   FALLBACK_SERVER_AD_CONFIG,
   TestAdConfig,
@@ -27,8 +38,10 @@ import {
 import { ProfileScreen, ThemesScreen } from './components/ThemesAndProfile';
 import {
   AnalyticsStatus,
+  applyAnalyticsConsent,
   getAnalyticsStatus,
   initAnalytics,
+  subscribeAnalyticsStatus,
   trackEvent,
   trackScreenView,
 } from './analytics';
@@ -47,6 +60,8 @@ import {
   hideNativeBannerAd,
   initNativeMobileShell,
   isNativeApp,
+  openNativePrivacyOptions,
+  requestNativeAdConsent,
   showNativeBannerAd,
   showNativeInterstitialAd,
   showNativeRewardedAd,
@@ -60,13 +75,45 @@ import {
   getCampaignLevel,
   pickBestHintArrow,
 } from './game/generator';
+import {
+  getClaimableMissionsSummary,
+  loadMissionsStore,
+  MissionsStore,
+  normalizeMissionsForToday,
+  saveMissionsStore,
+} from './game/missions';
+import {
+  getPremiumThemeSpec,
+  loadPremiumThemesStore,
+  PremiumThemeId,
+  PremiumThemesStore,
+  savePremiumThemesStore,
+} from './game/premiumThemes';
 import { ArrowBoardEngine } from './game/renderer';
+import { ShareCardPayload } from './game/shareCard';
+import {
+  getArrowShopItem,
+  getSkyShopItem,
+  loadShopStore,
+  MASCOT_SHOP_ITEMS,
+  saveShopStore,
+  ShopArrowId,
+  ShopSkyId,
+  ShopStore,
+  toFirestoreArrowTheme,
+  toFirestoreBgTheme,
+} from './game/shopCatalog';
+import {
+  getBossBonusCoins,
+  getStreakBonusInfo,
+  loadWinStreak,
+  saveWinStreak,
+  WinStreakState,
+} from './game/streak';
 import {
   AppConfig,
   ArrowData,
-  ArrowThemeId,
   AvatarId,
-  BgThemeId,
   GameMode,
   HintState,
   LevelData,
@@ -79,8 +126,34 @@ import {
 } from './game/types';
 
 const STORAGE_KEY = 'arrow_escape_arcade_v2';
+const AD_CONSENT_STORAGE_KEY = 'arrow_escape_ad_consent_v1';
+const TUTORIAL_STORAGE_KEY = 'arrow_escape_tutorial_v1';
 const MAX_HEARTS = 3;
 const AD_FREE_DURATION_MS = 60 * 60 * 1000; // 1 hour ad-free per Rewarded Ad
+const AD_FREE_24H_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours ad-free via coins
+
+function loadTutorialDone(savedProgress: SavedProgress): boolean {
+  if (savedProgress.levels[1]?.completed || savedProgress.highestUnlocked > 1) {
+    return true;
+  }
+  try {
+    return localStorage.getItem(TUTORIAL_STORAGE_KEY) === 'done';
+  } catch {
+    return false;
+  }
+}
+
+function loadSavedAdConsent(): AdConsentChoice | null {
+  try {
+    const val = localStorage.getItem(AD_CONSENT_STORAGE_KEY);
+    if (val === 'personalized' || val === 'non_personalized') {
+      return val;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return null;
+}
 
 function getTodayKey(): string {
   const d = new Date();
@@ -199,6 +272,27 @@ export default function App() {
     });
     return loaded;
   });
+  const [missions, setMissions] = useState<MissionsStore>(() =>
+    loadMissionsStore()
+  );
+  const [winStreak, setWinStreak] = useState<WinStreakState>(() =>
+    loadWinStreak()
+  );
+  const [premiumThemes, setPremiumThemes] = useState<PremiumThemesStore>(() =>
+    loadPremiumThemesStore()
+  );
+  const [trialPremiumTheme, setTrialPremiumTheme] =
+    useState<PremiumThemeId | null>(null);
+  const [shopStore, setShopStore] = useState<ShopStore>(() =>
+    loadShopStore(
+      progress.arrowTheme,
+      progress.bgTheme,
+      progress.unlockedSkins.includes('golden')
+    )
+  );
+  const [trialMascot, setTrialMascot] = useState<MascotSkinId | null>(null);
+  const [trialArrow, setTrialArrow] = useState<ShopArrowId | null>(null);
+  const [trialSky, setTrialSky] = useState<ShopSkyId | null>(null);
 
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(true);
@@ -214,8 +308,26 @@ export default function App() {
     getAnalyticsStatus()
   );
 
-  const [screen, setScreen] = useState<ScreenId>('HOME');
+  const [screen, setScreen] = useState<ScreenId>(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('admin') === '1' || window.location.hash === '#admin') {
+        return 'ADMIN';
+      }
+    }
+    return 'HOME';
+  });
+  const [maintenanceSecretTaps, setMaintenanceSecretTaps] = useState<number>(0);
+  const [showSplash, setShowSplash] = useState<boolean>(true);
+  const [adConsent, setAdConsent] = useState<AdConsentChoice | null>(() =>
+    loadSavedAdConsent()
+  );
+  const [nativeUmpHandled, setNativeUmpHandled] = useState<boolean>(false);
+  const [showConsentModal, setShowConsentModal] = useState<boolean>(false);
   const [modal, setModal] = useState<ModalId>(null);
+  const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(
+    null
+  );
   const [activeTestAd, setActiveTestAd] = useState<TestAdConfig | null>(null);
   const [themesReturnScreen, setThemesReturnScreen] = useState<ScreenId>('HOME');
   const [leaderboardReturnScreen, setLeaderboardReturnScreen] =
@@ -225,10 +337,16 @@ export default function App() {
   const [level, setLevel] = useState<LevelData>(() => getCampaignLevel(1));
   const [activeArrows, setActiveArrows] = useState<ArrowData[]>([]);
   const [hearts, setHearts] = useState<number>(MAX_HEARTS);
+  const [shieldActive, setShieldActive] = useState<boolean>(false);
   const [hint, setHint] = useState<HintState | null>(null);
+  const [tutorialDone, setTutorialDone] = useState<boolean>(() =>
+    loadTutorialDone(progress)
+  );
+  const [tutorialClears, setTutorialClears] = useState<number>(0);
   const [undoStack, setUndoStack] = useState<MoveRecord[]>([]);
   const [zoom, setZoom] = useState<number>(1);
   const [lastVictoryCoins, setLastVictoryCoins] = useState<number>(100);
+  const [lastBossBonus, setLastBossBonus] = useState<number>(0);
   const [lastChestBonus, setLastChestBonus] = useState<boolean>(false);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -236,6 +354,10 @@ export default function App() {
   const activeArrowsRef = useRef<ArrowData[]>(activeArrows);
   const levelRef = useRef<LevelData>(level);
   const heartsRef = useRef<number>(hearts);
+  const shieldActiveRef = useRef<boolean>(shieldActive);
+  const tutorialDoneRef = useRef<boolean>(tutorialDone);
+  const tutorialClearsRef = useRef<number>(tutorialClears);
+  const winStreakRef = useRef<WinStreakState>(winStreak);
   const screenRef = useRef<ScreenId>(screen);
   const modalRef = useRef<ModalId>(modal);
   const activeTestAdRef = useRef<TestAdConfig | null>(activeTestAd);
@@ -252,6 +374,10 @@ export default function App() {
   activeArrowsRef.current = activeArrows;
   levelRef.current = level;
   heartsRef.current = hearts;
+  shieldActiveRef.current = shieldActive;
+  tutorialDoneRef.current = tutorialDone;
+  tutorialClearsRef.current = tutorialClears;
+  winStreakRef.current = winStreak;
   screenRef.current = screen;
   modalRef.current = modal;
   activeTestAdRef.current = activeTestAd;
@@ -263,6 +389,23 @@ export default function App() {
   const todayKey = getTodayKey();
   const canClaimDaily = progress.lastDailyClaimDate !== todayKey;
   const dailyChallengePending = progress.lastDailyChallengeDate !== todayKey;
+  const missionsSummary = getClaimableMissionsSummary(missions, progress);
+
+  useEffect(() => {
+    saveMissionsStore(missions);
+  }, [missions]);
+
+  useEffect(() => {
+    saveWinStreak(winStreak);
+  }, [winStreak]);
+
+  useEffect(() => {
+    savePremiumThemesStore(premiumThemes);
+  }, [premiumThemes]);
+
+  useEffect(() => {
+    saveShopStore(shopStore);
+  }, [shopStore]);
 
   const showToast = useCallback((msg: string) => {
     setToast(msg);
@@ -272,6 +415,22 @@ export default function App() {
     toastTimerRef.current = window.setTimeout(() => {
       setToast(null);
     }, 2400);
+  }, []);
+
+  const completeTutorial = useCallback((skipped: boolean = false) => {
+    if (tutorialDoneRef.current) return;
+    tutorialDoneRef.current = true;
+    setTutorialDone(true);
+    try {
+      localStorage.setItem(TUTORIAL_STORAGE_KEY, 'done');
+    } catch {
+      // Ignore storage errors
+    }
+    trackEvent('tutorial_complete', {
+      skipped,
+      level_number: 1,
+      platform: getNativePlatform(),
+    });
   }, []);
 
   // Debounced Cloud Sync (saves quota & keeps Firestore + Leaderboard always fresh)
@@ -309,17 +468,75 @@ export default function App() {
     }
   }, []);
 
-  // Load global admin AppConfig, server secret Ad IDs, and Google Analytics 4 on startup
+  // Load global admin AppConfig, server secret Ad IDs, Google Analytics 4, and AdMob UMP Consent on startup
   useEffect(() => {
     void loadAppConfig().then((cfg) => setAppConfig(cfg));
     void refreshServerAdConfig();
-    void initAnalytics().then((status) => setAnalyticsStatus(status));
+    const unsubAnalytics = subscribeAnalyticsStatus((status) =>
+      setAnalyticsStatus(status)
+    );
+    void initAnalytics().then((status) => {
+      setAnalyticsStatus(status);
+      const saved = loadSavedAdConsent();
+      if (saved) {
+        applyAnalyticsConsent(saved === 'personalized');
+      }
+    });
+
+    if (isNativeApp()) {
+      void requestNativeAdConsent().then((res) => {
+        if (res.handledByNativeUmp) {
+          setNativeUmpHandled(true);
+        } else if (!loadSavedAdConsent()) {
+          setShowConsentModal(true);
+        }
+      });
+    } else if (!loadSavedAdConsent()) {
+      setShowConsentModal(true);
+    }
+
+    return () => {
+      unsubAnalytics();
+    };
   }, [refreshServerAdConfig]);
+
+  const handleSelectAdConsent = useCallback(
+    (choice: AdConsentChoice) => {
+      soundEngine.playClick();
+      setAdConsent(choice);
+      setShowConsentModal(false);
+      try {
+        localStorage.setItem(AD_CONSENT_STORAGE_KEY, choice);
+      } catch {
+        // Ignore storage errors
+      }
+      applyAnalyticsConsent(choice === 'personalized');
+      trackEvent('ad_consent_updated', {
+        choice,
+        platform: getNativePlatform(),
+      });
+      showToast(
+        choice === 'personalized'
+          ? 'Personalized ads enabled.'
+          : 'Non-personalized ads enabled.'
+      );
+    },
+    [showToast]
+  );
+
+  const handleOpenAdPrivacy = useCallback(async () => {
+    soundEngine.playClick();
+    setModal(null);
+    if (isNativeApp()) {
+      const opened = await openNativePrivacyOptions();
+      if (opened) return;
+    }
+    setShowConsentModal(true);
+  }, []);
 
   // Track GA4 screen_view whenever screen changes
   useEffect(() => {
     trackScreenView(screen, getNativePlatform());
-    setAnalyticsStatus(getAnalyticsStatus());
   }, [screen]);
 
   // Capacitor native mobile shell (StatusBar + Android hardware back button)
@@ -378,6 +595,15 @@ export default function App() {
           };
         }
         setProgress(merged);
+        if (merged.levels[1]?.completed || merged.highestUnlocked > 1) {
+          tutorialDoneRef.current = true;
+          setTutorialDone(true);
+          try {
+            localStorage.setItem(TUTORIAL_STORAGE_KEY, 'done');
+          } catch {
+            // Ignore storage errors
+          }
+        }
         cloudReadyRef.current = true;
         await syncCloudProgressAndLeaderboard(firebaseUser, merged);
       } catch (err) {
@@ -470,7 +696,9 @@ export default function App() {
     setLevel(nextLevel);
     setActiveArrows(nextLevel.arrows);
     setHearts(MAX_HEARTS);
+    setShieldActive(false);
     setHint(null);
+    setTutorialClears(0);
     setUndoStack([]);
     setModal(null);
     setScreen('PLAYING');
@@ -479,11 +707,19 @@ export default function App() {
       mode: gameModeRef.current,
       is_daily: Boolean(nextLevel.isDaily),
       is_endless: Boolean(nextLevel.isEndless),
+      is_boss: Boolean(nextLevel.isBoss),
     });
+    if (nextLevel.isBoss) {
+      showToast(
+        nextLevel.bossTier === 'super'
+          ? 'SUPER BOSS STAGE! +300 Bonus Coins!'
+          : 'BOSS STAGE! +150 Bonus Coins!'
+      );
+    }
     window.requestAnimationFrame(() => {
       engineRef.current?.setLevel(nextLevel, nextLevel.arrows, true);
     });
-  }, []);
+  }, [showToast]);
 
   const startCampaignLevel = useCallback(
     (levelNumber: number) => {
@@ -527,15 +763,19 @@ export default function App() {
 
   const adFreeRemainingMs = Math.max(0, progress.adFreeUntil - nowMs);
   const isAdFreeActive = adFreeRemainingMs > 0;
-  // Banner & Interstitial ads pause during the 1-hour rewarded Ad-Free window
-  const passiveAdsActive = appConfig.adsEnabled && !isAdFreeActive;
+  const consentResolved =
+    !appConfig.adsEnabled || adConsent !== null || nativeUmpHandled;
+  const nonPersonalizedAds = adConsent === 'non_personalized';
+  // Banner & Interstitial ads pause during the 1-hour rewarded Ad-Free window or before UMP/GDPR consent
+  const passiveAdsActive =
+    appConfig.adsEnabled && !isAdFreeActive && consentResolved && !showSplash;
   // Voluntary Rewarded Ads remain available for coins, lives, and ad removal
   const rewardedAdsAvailable =
     appConfig.adsEnabled && appConfig.rewardedAdsEnabled;
   const shouldUseTestAdIds =
     appConfig.forceTestAds || serverAdConfig.mode !== 'live';
 
-  // Native Capacitor AdMob bottom banner lifecycle (wait until live server config loads)
+  // Native Capacitor AdMob bottom banner lifecycle (wait until live server config + consent resolve)
   useEffect(() => {
     if (!isNativeApp() || !serverAdConfigLoaded) return;
     const showBanner =
@@ -545,7 +785,11 @@ export default function App() {
       screen !== 'ADMIN';
 
     if (showBanner) {
-      void showNativeBannerAd(serverAdConfig.units.banner, shouldUseTestAdIds);
+      void showNativeBannerAd(
+        serverAdConfig.units.banner,
+        shouldUseTestAdIds,
+        nonPersonalizedAds
+      );
     } else {
       void hideNativeBannerAd();
     }
@@ -559,6 +803,7 @@ export default function App() {
     screen,
     serverAdConfig.units.banner,
     shouldUseTestAdIds,
+    nonPersonalizedAds,
   ]);
 
   const triggerRemoveAdsRewardAd = useCallback(() => {
@@ -566,13 +811,13 @@ export default function App() {
     setModal(null);
 
     const grantAdFree1Hr = () => {
-      const expiresAt = Date.now() + AD_FREE_DURATION_MS;
+      const now = Date.now();
       soundEngine.playCoin();
       triggerNativeHaptic('success', progressRef.current.vibrationEnabled);
-      setNowMs(Date.now());
+      setNowMs(now);
       setProgress((p) => ({
         ...p,
-        adFreeUntil: expiresAt,
+        adFreeUntil: Math.max(now, p.adFreeUntil) + AD_FREE_DURATION_MS,
       }));
       void hideNativeBannerAd();
       trackEvent('ad_reward_claimed', {
@@ -580,7 +825,7 @@ export default function App() {
         duration_minutes: 60,
         platform: getNativePlatform(),
       });
-      showToast('Ad-Free Activated for 1 Hour!');
+      showToast('Ad-Free Extended by 1 Hour!');
     };
 
     if (rewardedAdsAvailable) {
@@ -593,7 +838,8 @@ export default function App() {
       if (isNativeApp()) {
         void showNativeRewardedAd(
           serverAdConfig.units.rewarded,
-          shouldUseTestAdIds
+          shouldUseTestAdIds,
+          nonPersonalizedAds
         ).then(({ shown, rewarded }) => {
           if (shown) {
             if (rewarded) grantAdFree1Hr();
@@ -622,6 +868,7 @@ export default function App() {
     rewardedAdsAvailable,
     serverAdConfig.units.rewarded,
     shouldUseTestAdIds,
+    nonPersonalizedAds,
     showToast,
   ]);
 
@@ -650,7 +897,8 @@ export default function App() {
       if (isNativeApp()) {
         void showNativeRewardedAd(
           serverAdConfig.units.rewarded,
-          shouldUseTestAdIds
+          shouldUseTestAdIds,
+          nonPersonalizedAds
         ).then(({ shown, rewarded }) => {
           if (shown) {
             if (rewarded) grantCoins();
@@ -680,6 +928,7 @@ export default function App() {
     appConfig.rewardedCoinsAmount,
     serverAdConfig.units.rewarded,
     shouldUseTestAdIds,
+    nonPersonalizedAds,
     showToast,
   ]);
 
@@ -707,7 +956,8 @@ export default function App() {
       if (isNativeApp()) {
         void showNativeRewardedAd(
           serverAdConfig.units.rewarded,
-          shouldUseTestAdIds
+          shouldUseTestAdIds,
+          nonPersonalizedAds
         ).then(({ shown, rewarded }) => {
           if (shown) {
             if (rewarded) grantLives();
@@ -736,8 +986,122 @@ export default function App() {
     rewardedAdsAvailable,
     serverAdConfig.units.rewarded,
     shouldUseTestAdIds,
+    nonPersonalizedAds,
     showToast,
   ]);
+
+  const triggerShopTrialAd = useCallback(
+    (
+      rewardGoal: string,
+      itemId: string,
+      itemLabel: string,
+      onGrant: () => void
+    ) => {
+      soundEngine.playClick();
+      const applyGrant = () => {
+        soundEngine.playCoin();
+        triggerNativeHaptic('success', progressRef.current.vibrationEnabled);
+        onGrant();
+        trackEvent('ad_reward_claimed', {
+          reward_type: rewardGoal,
+          item_id: itemId,
+          platform: getNativePlatform(),
+        });
+        showToast(`${itemLabel} Trial Activated!`);
+      };
+
+      if (rewardedAdsAvailable) {
+        trackEvent('ad_impression', {
+          ad_type: 'rewarded',
+          reward_goal: rewardGoal,
+          item_id: itemId,
+          ad_mode: shouldUseTestAdIds ? 'test' : 'live',
+          platform: getNativePlatform(),
+        });
+        if (isNativeApp()) {
+          void showNativeRewardedAd(
+            serverAdConfig.units.rewarded,
+            shouldUseTestAdIds,
+            nonPersonalizedAds
+          ).then(({ shown, rewarded }) => {
+            if (shown) {
+              if (rewarded) applyGrant();
+            } else {
+              setActiveTestAd({
+                type: 'rewarded',
+                rewardType: 'coins',
+                rewardLabel: `Try ${itemLabel} Free`,
+                onRewardEarned: applyGrant,
+              });
+            }
+          });
+          return;
+        }
+        setActiveTestAd({
+          type: 'rewarded',
+          rewardType: 'coins',
+          rewardLabel: `Try ${itemLabel} Free`,
+          onRewardEarned: applyGrant,
+        });
+      } else {
+        applyGrant();
+      }
+    },
+    [
+      rewardedAdsAvailable,
+      serverAdConfig.units.rewarded,
+      shouldUseTestAdIds,
+      nonPersonalizedAds,
+      showToast,
+    ]
+  );
+
+  const triggerTryPremiumThemeAd = useCallback(
+    (themeId: PremiumThemeId) => {
+      const spec = getPremiumThemeSpec(themeId);
+      if (!spec) return;
+      triggerShopTrialAd('premium_theme_trial', themeId, spec.name, () => {
+        setTrialPremiumTheme(themeId);
+      });
+    },
+    [triggerShopTrialAd]
+  );
+
+  const triggerTryMascotAd = useCallback(
+    (skin: MascotSkinId) => {
+      const item = MASCOT_SHOP_ITEMS.find((m) => m.id === skin);
+      triggerShopTrialAd('mascot_trial', skin, item?.label || 'Mascot', () => {
+        setTrialMascot(skin);
+      });
+    },
+    [triggerShopTrialAd]
+  );
+
+  const triggerTryArrowAd = useCallback(
+    (arrowId: ShopArrowId) => {
+      const item = getArrowShopItem(arrowId);
+      triggerShopTrialAd('arrow_theme_trial', arrowId, item.label, () => {
+        setTrialArrow(arrowId);
+      });
+    },
+    [triggerShopTrialAd]
+  );
+
+  const triggerTrySkyAd = useCallback(
+    (skyId: ShopSkyId) => {
+      const item = getSkyShopItem(skyId);
+      triggerShopTrialAd('sky_theme_trial', skyId, item.label, () => {
+        setTrialSky(skyId);
+      });
+    },
+    [triggerShopTrialAd]
+  );
+
+  const effectivePremiumTheme: PremiumThemeId | null =
+    trialPremiumTheme ?? premiumThemes.activeId;
+  const effectiveArrowId: ShopArrowId = trialArrow ?? shopStore.activeArrowId;
+  const effectiveSkyId: ShopSkyId = trialSky ?? shopStore.activeSkyId;
+  const effectiveArrowColors = getArrowShopItem(effectiveArrowId).colors;
 
   const handleArrowTap = useCallback((arrowId: number) => {
     if (
@@ -773,6 +1137,38 @@ export default function App() {
       engine.syncActiveArrows(remaining);
       engine.triggerEscapeAnimation(arrow);
 
+      if (
+        !tutorialDoneRef.current &&
+        !currentLevel.isDaily &&
+        !currentLevel.isEndless &&
+        currentLevel.levelNumber === 1
+      ) {
+        const nextClears = tutorialClearsRef.current + 1;
+        tutorialClearsRef.current = nextClears;
+        setTutorialClears(nextClears);
+        if (nextClears >= 2 || remaining.length === 0) {
+          completeTutorial(false);
+          if (remaining.length > 0) {
+            showToast('Awesome! Clear the rest to win!');
+          }
+        }
+      }
+
+      setMissions((prev) => {
+        const norm = normalizeMissionsForToday(prev);
+        return {
+          ...norm,
+          daily: {
+            ...norm.daily,
+            arrowsEscaped: norm.daily.arrowsEscaped + 1,
+          },
+          lifetime: {
+            ...norm.lifetime,
+            arrowsEscaped: norm.lifetime.arrowsEscaped + 1,
+          },
+        };
+      });
+
       if (remaining.length === 0) {
         const finalHearts = heartsRef.current;
         const earnedStars = Math.max(1, Math.min(3, finalHearts));
@@ -783,25 +1179,63 @@ export default function App() {
 
         clearVictoryTimer();
         victoryTimerRef.current = window.setTimeout(() => {
+          const nextStreakCount = winStreakRef.current.current + 1;
+          const nextStreakState: WinStreakState = {
+            current: nextStreakCount,
+            best: Math.max(winStreakRef.current.best, nextStreakCount),
+          };
+          winStreakRef.current = nextStreakState;
+          setWinStreak(nextStreakState);
+
+          const streakInfo = getStreakBonusInfo(nextStreakCount);
+          const bossBonus = getBossBonusCoins(currentLevel.bossTier);
+          const multipliedBaseCoins = Math.round(baseCoins * streakInfo.multiplier);
+          const winTotalBeforeChest = multipliedBaseCoins + bossBonus;
+
           soundEngine.playVictory();
           triggerNativeHaptic('success', progressRef.current.vibrationEnabled);
           trackEvent('level_complete', {
             level_number: currentLevel.levelNumber,
             stars: earnedStars,
-            coins_earned: baseCoins,
+            coins_earned: winTotalBeforeChest,
             mode: gameModeRef.current,
+            is_boss: Boolean(currentLevel.isBoss),
+            boss_tier: currentLevel.bossTier || 'none',
+            win_streak: nextStreakCount,
+            streak_multiplier: streakInfo.multiplier,
           });
           clearsSinceAdRef.current += 1;
+          setMissions((prev) => {
+            const norm = normalizeMissionsForToday(prev);
+            const isPerfect = earnedStars >= 3;
+            return {
+              ...norm,
+              daily: {
+                ...norm.daily,
+                levelsWon: norm.daily.levelsWon + 1,
+                perfectWins: norm.daily.perfectWins + (isPerfect ? 1 : 0),
+              },
+              lifetime: {
+                ...norm.lifetime,
+                perfectWins: norm.lifetime.perfectWins + (isPerfect ? 1 : 0),
+                dailyChallengesDone:
+                  norm.lifetime.dailyChallengesDone +
+                  (currentLevel.isDaily ? 1 : 0),
+              },
+            };
+          });
+          setLastBossBonus(bossBonus);
           setProgress((prev) => {
             const nextChestRaw = prev.chestProgress + 1;
             const chestHit = nextChestRaw >= 5;
             const bonus = chestHit ? cfg.chestBonusCoins : 0;
-            setLastVictoryCoins(baseCoins + bonus);
+            const totalAwarded = winTotalBeforeChest + bonus;
+            setLastVictoryCoins(totalAwarded);
             setLastChestBonus(chestHit);
 
             const baseUpdate: SavedProgress = {
               ...prev,
-              coins: prev.coins + baseCoins + bonus,
+              coins: prev.coins + totalAwarded,
               chestProgress: chestHit ? 0 : nextChestRaw,
             };
 
@@ -848,6 +1282,22 @@ export default function App() {
       soundEngine.playBlocked();
       triggerNativeHaptic('error', progressRef.current.vibrationEnabled);
       engine.triggerBlockedAnimation(arrow, blocker.cell, blocker.emptySteps);
+
+      if (
+        !tutorialDoneRef.current &&
+        !currentLevel.isDaily &&
+        !currentLevel.isEndless &&
+        currentLevel.levelNumber === 1
+      ) {
+        showToast('Blocked! Tap the arrow the hand points to.');
+      }
+
+      if (shieldActiveRef.current) {
+        setShieldActive(false);
+        showToast('Shield saved your heart!');
+        return;
+      }
+
       const nextHearts = Math.max(0, heartsRef.current - 1);
       setHearts(nextHearts);
 
@@ -863,7 +1313,25 @@ export default function App() {
         }, 360);
       }
     }
-  }, []);
+  }, [completeTutorial, showToast]);
+
+  const isTutorialActive =
+    screen === 'PLAYING' &&
+    !level.isDaily &&
+    !level.isEndless &&
+    level.levelNumber === 1 &&
+    !tutorialDone &&
+    modal === null &&
+    activeTestAd === null &&
+    !showSplash &&
+    !showConsentModal &&
+    activeArrows.length > 0;
+
+  const tutorialTargetArrowId = useMemo(() => {
+    if (!isTutorialActive) return null;
+    const target = pickBestHintArrow(activeArrows, level.width, level.height);
+    return target ? target.id : null;
+  }, [isTutorialActive, activeArrows, level.width, level.height]);
 
   useEffect(() => {
     if (screen !== 'PLAYING') {
@@ -883,9 +1351,12 @@ export default function App() {
     engine.setLevel(levelRef.current, activeArrowsRef.current, true);
     engine.setVisualOptions({
       arrowTheme: progress.arrowTheme,
+      customArrowPalette: effectiveArrowColors,
+      premiumTheme: effectivePremiumTheme,
       gameMode: progress.gameMode,
       showSightline: progress.showSightline,
       hint,
+      tutorialArrowId: tutorialTargetArrowId,
       interactive: modalRef.current === null && activeTestAdRef.current === null,
     });
 
@@ -899,17 +1370,23 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.setVisualOptions({
       arrowTheme: progress.arrowTheme,
+      customArrowPalette: effectiveArrowColors,
+      premiumTheme: effectivePremiumTheme,
       gameMode: progress.gameMode,
       showSightline: progress.showSightline,
       hint,
+      tutorialArrowId: tutorialTargetArrowId,
       interactive:
         screen === 'PLAYING' && modal === null && activeTestAd === null,
     });
   }, [
     progress.arrowTheme,
+    effectiveArrowColors,
+    effectivePremiumTheme,
     progress.gameMode,
     progress.showSightline,
     hint,
+    tutorialTargetArrowId,
     screen,
     modal,
     activeTestAd,
@@ -940,6 +1417,86 @@ export default function App() {
     soundEngine.playHint();
     setHint({ arrowId: best.id, tier: 1 });
   }, [screen, modal, activeTestAd, activeArrows, hint, level.width, level.height]);
+
+  const handleAutoClearBooster = useCallback(() => {
+    if (
+      screen !== 'PLAYING' ||
+      modal !== null ||
+      activeTestAd !== null ||
+      activeArrows.length === 0
+    ) {
+      return;
+    }
+    if (progress.coins < AUTO_CLEAR_COST) {
+      soundEngine.playBlocked();
+      showToast(`Need ${AUTO_CLEAR_COST} Coins — grab free bonus coins!`);
+      setModal('REWARDS');
+      return;
+    }
+    const best = pickBestHintArrow(activeArrows, level.width, level.height);
+    if (!best) return;
+    setProgress((p) => ({
+      ...p,
+      coins: Math.max(0, p.coins - AUTO_CLEAR_COST),
+    }));
+    trackEvent('booster_used', {
+      booster_type: 'auto_clear',
+      cost: AUTO_CLEAR_COST,
+      level_number: level.levelNumber,
+    });
+    handleArrowTap(best.id);
+    showToast('Arrow Zapped! ⚡');
+  }, [
+    screen,
+    modal,
+    activeTestAd,
+    activeArrows,
+    progress.coins,
+    level.width,
+    level.height,
+    level.levelNumber,
+    handleArrowTap,
+    showToast,
+  ]);
+
+  const handleActivateShieldBooster = useCallback(() => {
+    if (
+      screen !== 'PLAYING' ||
+      modal !== null ||
+      activeTestAd !== null ||
+      shieldActive
+    ) {
+      return;
+    }
+    if (progress.coins < SHIELD_BOOSTER_COST) {
+      soundEngine.playBlocked();
+      showToast(`Need ${SHIELD_BOOSTER_COST} Coins — grab free bonus coins!`);
+      setModal('REWARDS');
+      return;
+    }
+    soundEngine.playCoin();
+    triggerNativeHaptic('medium', progress.vibrationEnabled);
+    setProgress((p) => ({
+      ...p,
+      coins: Math.max(0, p.coins - SHIELD_BOOSTER_COST),
+    }));
+    setShieldActive(true);
+    trackEvent('booster_used', {
+      booster_type: 'shield',
+      cost: SHIELD_BOOSTER_COST,
+      level_number: level.levelNumber,
+    });
+    showToast('Mistake Shield Active! 🛡️');
+  }, [
+    screen,
+    modal,
+    activeTestAd,
+    shieldActive,
+    progress.coins,
+    progress.vibrationEnabled,
+    level.levelNumber,
+    showToast,
+  ]);
 
   const handleUndo = useCallback(() => {
     if (
@@ -1011,7 +1568,8 @@ export default function App() {
       if (isNativeApp()) {
         void showNativeInterstitialAd(
           serverAdConfig.units.interstitial,
-          shouldUseTestAdIds
+          shouldUseTestAdIds,
+          nonPersonalizedAds
         ).then((shown) => {
           if (shown) {
             proceedToNextAfterVictory();
@@ -1040,6 +1598,7 @@ export default function App() {
     appConfig.interstitialEveryNLevels,
     serverAdConfig.units.interstitial,
     shouldUseTestAdIds,
+    nonPersonalizedAds,
     proceedToNextAfterVictory,
   ]);
 
@@ -1126,14 +1685,10 @@ export default function App() {
     handleNextAfterVictory,
   ]);
 
-  const bgClass =
-    progress.bgTheme === 'berry'
-      ? 'sky-bg-berry'
-      : progress.bgTheme === 'lagoon'
-      ? 'sky-bg-lagoon'
-      : progress.bgTheme === 'twilight'
-      ? 'sky-bg-twilight'
-      : 'sky-bg-classic';
+  const activePremiumSpec = getPremiumThemeSpec(effectivePremiumTheme);
+  const bgClass = activePremiumSpec
+    ? activePremiumSpec.bgClass
+    : getSkyShopItem(effectiveSkyId).cssClass;
 
   return (
     <main
@@ -1142,10 +1697,14 @@ export default function App() {
       <FloatingArrowsBackdrop />
 
       {toast && (
-        <div className="pointer-events-none fixed left-1/2 top-4 z-50 -translate-x-1/2">
-          <div className="animate-pop-in rounded-full border-2 border-white bg-[#4A1C88] px-5 py-2 font-display text-sm font-bold text-white shadow-lg">
+        <div className="pointer-events-none fixed inset-x-0 top-3 z-[70] flex justify-center px-3">
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="pointer-events-auto animate-pop-in w-fit max-w-[340px] rounded-2xl border-2 border-white/95 bg-gradient-to-b from-[#5B21B6] to-[#3B0F7A] px-4 py-2.5 text-center font-display text-xs font-bold leading-snug text-white shadow-[0_10px_24px_rgba(30,10,70,0.42)] sm:max-w-sm sm:text-sm"
+          >
             {toast}
-          </div>
+          </button>
         </div>
       )}
 
@@ -1154,7 +1713,22 @@ export default function App() {
         {appConfig.maintenanceMode && !isAdmin && screen !== 'ADMIN' ? (
           <div className="relative z-20 flex flex-1 flex-col items-center justify-center p-6 text-center">
             <div className="card-glossy flex w-full max-w-sm flex-col items-center rounded-[34px] px-6 py-8">
-              <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-amber-100 text-amber-600 shadow-inner">
+              <div
+                onClick={() => {
+                  const next = maintenanceSecretTaps + 1;
+                  if (next >= 5) {
+                    setMaintenanceSecretTaps(0);
+                    if (user && !isAdmin) {
+                      void handleSwitchGoogleAccount();
+                    } else {
+                      setScreen('ADMIN');
+                    }
+                  } else {
+                    setMaintenanceSecretTaps(next);
+                  }
+                }}
+                className="mb-3 flex h-16 w-16 select-none items-center justify-center rounded-full bg-amber-100 text-amber-600 shadow-inner"
+              >
                 <Wrench className="h-8 w-8" />
               </div>
               <h1 className="font-display text-2xl font-extrabold text-[#3B1872]">
@@ -1164,34 +1738,6 @@ export default function App() {
                 {appConfig.maintenanceMessage ||
                   'We are updating the game right now. Please check back soon!'}
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  if (user && !isAdmin) {
-                    void handleSwitchGoogleAccount();
-                  } else {
-                    setScreen('ADMIN');
-                  }
-                }}
-                className="mt-5 inline-flex w-full items-center justify-center gap-2 rounded-full bg-[#0F172A] px-5 py-3 font-display text-sm font-extrabold text-[#38BDF8] shadow-md hover:brightness-110"
-              >
-                <Shield className="h-4 w-4" />
-                {user && !isAdmin
-                  ? 'Switch to Admin Google Account'
-                  : 'Admin Login (Google)'}
-              </button>
-              {user && !isAdmin && (
-                <p className="mt-2 text-[11px] font-semibold text-slate-500">
-                  Signed in as {user.email}
-                </p>
-              )}
-              <button
-                type="button"
-                onClick={() => setScreen('ADMIN')}
-                className="mt-2 text-xs font-bold text-[#0284C7] underline underline-offset-2"
-              >
-                Open Admin Panel
-              </button>
             </div>
           </div>
         ) : (
@@ -1206,6 +1752,8 @@ export default function App() {
                 canClaimDaily={canClaimDaily}
                 dailyChallengePending={dailyChallengePending}
                 adFreeRemainingMs={adFreeRemainingMs}
+                claimableMissionsCount={missionsSummary.totalClaimable}
+                winStreak={winStreak.current}
                 onPlayCurrent={() =>
                   startCampaignLevel(Math.max(1, progress.highestUnlocked))
                 }
@@ -1226,6 +1774,11 @@ export default function App() {
                 onOpenDailyReward={() => {
                   soundEngine.playClick();
                   setModal('DAILY_REWARD');
+                }}
+                onOpenMissions={() => {
+                  soundEngine.playClick();
+                  setMissions((m) => normalizeMissionsForToday(m));
+                  setModal('MISSIONS');
                 }}
                 onOpenThemes={() => {
                   soundEngine.playClick();
@@ -1280,6 +1833,19 @@ export default function App() {
             authLoading={authLoading}
             progress={progress}
             onSignIn={handleGoogleSignIn}
+            onShareRank={(rank, totalStars) => {
+              soundEngine.playClick();
+              setSharePayload({
+                kind: 'rank',
+                playerName: progress.playerName,
+                headline: rank ? `RANK #${rank} GLOBAL` : `LEVEL ${progress.highestUnlocked}`,
+                subline: `${Object.values(progress.levels).filter((l) => l.completed).length} Levels Cleared · Arrow Escape`,
+                stars: 0,
+                totalStars,
+                highestLevel: progress.highestUnlocked,
+                rank,
+              });
+            }}
             onBack={() => {
               soundEngine.playClick();
               setScreen(leaderboardReturnScreen);
@@ -1318,29 +1884,168 @@ export default function App() {
           />
         )}
 
-        {/* 5. THEMES / ARROW STYLE */}
+        {/* 5. THEMES / PREMIUM THEMES STUDIO */}
         {screen === 'THEMES' && (
           <ThemesScreen
             progress={progress}
+            activePremiumTheme={effectivePremiumTheme}
+            unlockedPremiumThemes={premiumThemes.unlockedIds}
+            trialPremiumTheme={trialPremiumTheme}
+            unlockedMascots={shopStore.unlockedMascots}
+            trialMascot={trialMascot}
+            activeArrowId={effectiveArrowId}
+            unlockedArrows={shopStore.unlockedArrows}
+            trialArrow={trialArrow}
+            activeSkyId={effectiveSkyId}
+            unlockedSkies={shopStore.unlockedSkies}
+            trialSky={trialSky}
+            rewardedAdsEnabled={appConfig.rewardedAdsEnabled}
             onApply={(updates: {
               mascotSkin: MascotSkinId;
-              arrowTheme: ArrowThemeId;
-              bgTheme: BgThemeId;
+              arrowId: ShopArrowId;
+              skyId: ShopSkyId;
+              premiumTheme: PremiumThemeId | null;
             }) => {
-              soundEngine.playCoin();
-              setProgress((p) => ({ ...p, ...updates }));
-              showToast('Theme Applied!');
-              setScreen(themesReturnScreen);
-            }}
-            onUnlockSkin={(skin, cost) => {
               soundEngine.playCoin();
               setProgress((p) => ({
                 ...p,
-                coins: Math.max(0, p.coins - cost),
-                unlockedSkins: [...p.unlockedSkins, skin],
+                mascotSkin: updates.mascotSkin,
+                arrowTheme: toFirestoreArrowTheme(updates.arrowId),
+                bgTheme: toFirestoreBgTheme(updates.skyId),
               }));
-              showToast('Golden Mascot Unlocked!');
+              setShopStore((prev) => ({
+                ...prev,
+                activeArrowId: prev.unlockedArrows.includes(updates.arrowId)
+                  ? updates.arrowId
+                  : prev.activeArrowId,
+                activeSkyId: prev.unlockedSkies.includes(updates.skyId)
+                  ? updates.skyId
+                  : prev.activeSkyId,
+              }));
+              if (updates.premiumTheme === null) {
+                setTrialPremiumTheme(null);
+                setPremiumThemes((prev) => ({ ...prev, activeId: null }));
+                showToast('Theme Applied!');
+              } else if (
+                premiumThemes.unlockedIds.includes(updates.premiumTheme)
+              ) {
+                setTrialPremiumTheme(null);
+                setPremiumThemes((prev) => ({
+                  ...prev,
+                  activeId: updates.premiumTheme,
+                }));
+                const spec = getPremiumThemeSpec(updates.premiumTheme);
+                showToast(`${spec?.name || 'Premium'} Theme Applied!`);
+              } else if (trialPremiumTheme === updates.premiumTheme) {
+                const spec = getPremiumThemeSpec(updates.premiumTheme);
+                showToast(`${spec?.name || 'Premium'} Trial Active!`);
+              }
+              setScreen(themesReturnScreen);
             }}
+            onUnlockMascot={(skin, cost) => {
+              const item = MASCOT_SHOP_ITEMS.find((m) => m.id === skin);
+              soundEngine.playCoin();
+              triggerNativeHaptic('success', progress.vibrationEnabled);
+              setProgress((p) => ({
+                ...p,
+                coins: Math.max(0, p.coins - cost),
+                mascotSkin: skin,
+                unlockedSkins: p.unlockedSkins.includes(skin)
+                  ? p.unlockedSkins
+                  : [...p.unlockedSkins, skin],
+              }));
+              setTrialMascot(null);
+              setShopStore((prev) => ({
+                ...prev,
+                unlockedMascots: prev.unlockedMascots.includes(skin)
+                  ? prev.unlockedMascots
+                  : [...prev.unlockedMascots, skin],
+              }));
+              trackEvent('shop_item_unlocked', {
+                category: 'mascot',
+                item_id: skin,
+                cost,
+              });
+              showToast(`${item?.label || 'Mascot'} Unlocked!`);
+            }}
+            onTryMascotAd={triggerTryMascotAd}
+            onUnlockArrow={(arrowId, cost) => {
+              const item = getArrowShopItem(arrowId);
+              soundEngine.playCoin();
+              triggerNativeHaptic('success', progress.vibrationEnabled);
+              setProgress((p) => ({
+                ...p,
+                coins: Math.max(0, p.coins - cost),
+                arrowTheme: toFirestoreArrowTheme(arrowId),
+              }));
+              setTrialArrow(null);
+              setTrialPremiumTheme(null);
+              setPremiumThemes((prev) => ({ ...prev, activeId: null }));
+              setShopStore((prev) => ({
+                ...prev,
+                activeArrowId: arrowId,
+                unlockedArrows: prev.unlockedArrows.includes(arrowId)
+                  ? prev.unlockedArrows
+                  : [...prev.unlockedArrows, arrowId],
+              }));
+              trackEvent('shop_item_unlocked', {
+                category: 'arrows',
+                item_id: arrowId,
+                cost,
+              });
+              showToast(`${item.label} Arrows Unlocked!`);
+            }}
+            onTryArrowAd={triggerTryArrowAd}
+            onUnlockSky={(skyId, cost) => {
+              const item = getSkyShopItem(skyId);
+              soundEngine.playCoin();
+              triggerNativeHaptic('success', progress.vibrationEnabled);
+              setProgress((p) => ({
+                ...p,
+                coins: Math.max(0, p.coins - cost),
+                bgTheme: toFirestoreBgTheme(skyId),
+              }));
+              setTrialSky(null);
+              setTrialPremiumTheme(null);
+              setPremiumThemes((prev) => ({ ...prev, activeId: null }));
+              setShopStore((prev) => ({
+                ...prev,
+                activeSkyId: skyId,
+                unlockedSkies: prev.unlockedSkies.includes(skyId)
+                  ? prev.unlockedSkies
+                  : [...prev.unlockedSkies, skyId],
+              }));
+              trackEvent('shop_item_unlocked', {
+                category: 'sky',
+                item_id: skyId,
+                cost,
+              });
+              showToast(`${item.label} Sky Unlocked!`);
+            }}
+            onTrySkyAd={triggerTrySkyAd}
+            onUnlockPremiumTheme={(themeId, cost) => {
+              const spec = getPremiumThemeSpec(themeId);
+              soundEngine.playCoin();
+              triggerNativeHaptic('success', progress.vibrationEnabled);
+              setProgress((p) => ({
+                ...p,
+                coins: Math.max(0, p.coins - cost),
+              }));
+              setTrialPremiumTheme(null);
+              setPremiumThemes((prev) => ({
+                activeId: themeId,
+                unlockedIds: prev.unlockedIds.includes(themeId)
+                  ? prev.unlockedIds
+                  : [...prev.unlockedIds, themeId],
+              }));
+              trackEvent('premium_theme_unlocked', {
+                theme_id: themeId,
+                cost,
+                platform: getNativePlatform(),
+              });
+              showToast(`${spec?.name || 'Premium'} Theme Unlocked!`);
+            }}
+            onTryPremiumThemeAd={triggerTryPremiumThemeAd}
             onBack={() => {
               soundEngine.playClick();
               setScreen(themesReturnScreen);
@@ -1394,6 +2099,8 @@ export default function App() {
               totalCount={level.arrows.length}
               hearts={hearts}
               maxHearts={MAX_HEARTS}
+              shieldActive={shieldActive}
+              winStreak={winStreak.current}
               coins={progress.coins}
               canUndo={undoStack.length > 0}
               hint={hint}
@@ -1414,6 +2121,8 @@ export default function App() {
                 setModal('REWARDS');
               }}
               onHint={handleHint}
+              onAutoClear={handleAutoClearBooster}
+              onActivateShield={handleActivateShieldBooster}
               onUndo={handleUndo}
               onRestart={handleRestart}
               onToggleSightline={() => {
@@ -1424,6 +2133,33 @@ export default function App() {
               onZoomOut={() => engineRef.current?.setZoom(zoom - 0.18)}
               onResetZoom={() => engineRef.current?.resetCamera()}
             />
+
+            {isTutorialActive && (
+              <div className="pointer-events-none fixed inset-x-0 top-[4.65rem] z-30 flex justify-center px-3 sm:top-[5.15rem]">
+                <div className="flex max-w-md items-center gap-2 rounded-full border-2 border-emerald-300 bg-white/95 py-1.5 pl-2.5 pr-1.5 shadow-[0_6px_0_rgba(16,185,129,0.28),0_12px_24px_rgba(15,23,42,0.18)] backdrop-blur-sm">
+                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-emerald-500 text-white shadow-inner">
+                    <Hand className="h-3.5 w-3.5" />
+                  </span>
+                  <span className="text-xs font-extrabold tracking-tight text-slate-800 sm:text-sm">
+                    {tutorialClears === 0
+                      ? 'Tap the highlighted arrow to glide it out!'
+                      : 'Nice! Tap 1 more free arrow!'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEngine.playClick();
+                      completeTutorial(true);
+                    }}
+                    className="pointer-events-auto ml-1 flex items-center gap-0.5 rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-500 transition hover:bg-slate-200 hover:text-slate-700 active:scale-95"
+                    aria-label="Skip tutorial"
+                  >
+                    <span>Skip</span>
+                    <X className="h-3 w-3" />
+                  </button>
+                </div>
+              </div>
+            )}
           </>
         )}
             {/* 8. ADMIN PANEL */}
@@ -1510,6 +2246,8 @@ export default function App() {
           mascotSkin={progress.mascotSkin}
           heartsRemaining={hearts}
           coinsEarned={lastVictoryCoins}
+          bossBonusCoins={lastBossBonus}
+          winStreak={winStreak.current}
           chestProgress={progress.chestProgress}
           chestBonusAwarded={lastChestBonus}
           hasNextLevel={
@@ -1519,6 +2257,36 @@ export default function App() {
           }
           onNextLevel={handleNextAfterVictory}
           onReplay={handleRestart}
+          onShare={() => {
+            soundEngine.playClick();
+            const totalStars = Object.values(progress.levels).reduce(
+              (sum, l) => sum + (l?.completed ? l.bestStars || 0 : 0),
+              0
+            );
+            setSharePayload({
+              kind: 'victory',
+              playerName: progress.playerName,
+              headline: level.isDaily
+                ? 'DAILY CHALLENGE!'
+                : level.isEndless
+                ? 'ENDLESS BOARD!'
+                : level.bossTier === 'super'
+                ? `SUPER BOSS ${level.levelNumber} CLEARED!`
+                : level.isBoss
+                ? `BOSS LEVEL ${level.levelNumber} CLEARED!`
+                : `LEVEL ${level.levelNumber} CLEARED!`,
+              subline:
+                winStreak.current >= 2
+                  ? `${winStreak.current} Win Streak · Arrow Escape`
+                  : progress.gameMode === 'bird_escape'
+                  ? 'Bird Escape Mode · Arrow Escape'
+                  : 'Arrow Out Mode · Arrow Escape',
+              stars: Math.max(1, Math.min(3, hearts)),
+              totalStars,
+              highestLevel: progress.highestUnlocked,
+              coinsEarned: lastVictoryCoins,
+            });
+          }}
         />
       )}
 
@@ -1526,6 +2294,7 @@ export default function App() {
         <OutOfLivesModal
           coins={progress.coins}
           refillCost={appConfig.lifeRefillCost}
+          winStreak={winStreak.current}
           rewardedAdsEnabled={appConfig.rewardedAdsEnabled}
           onRefillFree={triggerLivesRewardAd}
           onRefillWithCoins={() => {
@@ -1538,7 +2307,17 @@ export default function App() {
             setModal(null);
             showToast('Full Hearts Restored!');
           }}
-          onRetryFresh={handleRestart}
+          onRetryFresh={() => {
+            if (winStreakRef.current.current > 0) {
+              const reset: WinStreakState = {
+                current: 0,
+                best: winStreakRef.current.best,
+              };
+              winStreakRef.current = reset;
+              setWinStreak(reset);
+            }
+            handleRestart();
+          }}
         />
       )}
 
@@ -1601,6 +2380,9 @@ export default function App() {
             soundEngine.playClick();
             setModal('LEGAL');
           }}
+          onOpenAdPrivacy={() => {
+            void handleOpenAdPrivacy();
+          }}
           onOpenAdmin={() => {
             soundEngine.playClick();
             setModal(null);
@@ -1614,13 +2396,52 @@ export default function App() {
       )}
 
       {modal === 'REWARDS' && (
-        <RewardsModal
+        <StoreModal
           mascotSkin={progress.mascotSkin}
+          coins={progress.coins}
           rewardCoinsAmount={appConfig.rewardedCoinsAmount}
           adsActive={rewardedAdsAvailable}
           adFreeRemainingMs={adFreeRemainingMs}
           onWatchRewardAd={triggerCoinRewardAd}
           onWatchRemoveAds1Hr={triggerRemoveAdsRewardAd}
+          onBuyAdFree24HrWithCoins={() => {
+            if (progress.coins < AD_FREE_24H_COIN_COST) {
+              soundEngine.playBlocked();
+              showToast(
+                `Need ${AD_FREE_24H_COIN_COST.toLocaleString()} Coins — watch a Rewarded Ad to earn more!`
+              );
+              return;
+            }
+            const now = Date.now();
+            soundEngine.playCoin();
+            triggerNativeHaptic('success', progress.vibrationEnabled);
+            setNowMs(now);
+            setProgress((p) => ({
+              ...p,
+              coins: Math.max(0, p.coins - AD_FREE_24H_COIN_COST),
+              adFreeUntil:
+                Math.max(now, p.adFreeUntil) + AD_FREE_24H_DURATION_MS,
+            }));
+            void hideNativeBannerAd();
+            trackEvent('ad_free_coin_unlock', {
+              duration_hours: 24,
+              cost_coins: AD_FREE_24H_COIN_COST,
+              platform: getNativePlatform(),
+            });
+            showToast('24-Hour Ad-Free Pass Activated!');
+            setModal(null);
+          }}
+          onTapComingSoonProduct={(sku, label) => {
+            soundEngine.playClick();
+            trackEvent('vip_interest_click', {
+              sku,
+              label,
+              platform: getNativePlatform(),
+            });
+            showToast(
+              `${label} is launching soon! Use Free Ads or Coins for now.`
+            );
+          }}
           onClose={() => {
             soundEngine.playClick();
             setModal(null);
@@ -1663,6 +2484,81 @@ export default function App() {
         />
       )}
 
+      {modal === 'MISSIONS' && (
+        <MissionsModal
+          missions={missions}
+          progress={progress}
+          onClaimDailyMission={(missionId, rewardCoins) => {
+            soundEngine.playCoin();
+            triggerNativeHaptic('success', progress.vibrationEnabled);
+            setMissions((prev) => {
+              const norm = normalizeMissionsForToday(prev);
+              if (norm.daily.claimedIds.includes(missionId)) return norm;
+              return {
+                ...norm,
+                daily: {
+                  ...norm.daily,
+                  claimedIds: [...norm.daily.claimedIds, missionId],
+                },
+              };
+            });
+            setProgress((p) => ({ ...p, coins: p.coins + rewardCoins }));
+            trackEvent('mission_claimed', {
+              mission_id: missionId,
+              coins: rewardCoins,
+            });
+            showToast(`+${rewardCoins} Coins Claimed!`);
+          }}
+          onClaimDailyBonusChest={(rewardCoins) => {
+            soundEngine.playCoin();
+            triggerNativeHaptic('success', progress.vibrationEnabled);
+            setMissions((prev) => {
+              const norm = normalizeMissionsForToday(prev);
+              if (norm.daily.bonusChestClaimed) return norm;
+              return {
+                ...norm,
+                daily: {
+                  ...norm.daily,
+                  bonusChestClaimed: true,
+                },
+              };
+            });
+            setProgress((p) => ({ ...p, coins: p.coins + rewardCoins }));
+            trackEvent('mission_claimed', {
+              mission_id: 'daily_bonus_chest',
+              coins: rewardCoins,
+            });
+            showToast(`Bonus Chest Opened! +${rewardCoins} Coins!`);
+          }}
+          onClaimAchievement={(achievementId, rewardCoins) => {
+            soundEngine.playCoin();
+            triggerNativeHaptic('success', progress.vibrationEnabled);
+            setMissions((prev) => {
+              if (prev.claimedAchievementIds.includes(achievementId)) {
+                return prev;
+              }
+              return {
+                ...prev,
+                claimedAchievementIds: [
+                  ...prev.claimedAchievementIds,
+                  achievementId,
+                ],
+              };
+            });
+            setProgress((p) => ({ ...p, coins: p.coins + rewardCoins }));
+            trackEvent('achievement_claimed', {
+              achievement_id: achievementId,
+              coins: rewardCoins,
+            });
+            showToast(`Badge Claimed! +${rewardCoins} Coins!`);
+          }}
+          onClose={() => {
+            soundEngine.playClick();
+            setModal(null);
+          }}
+        />
+      )}
+
       {/* Full-Screen Interactive Live / Test Ad Player */}
       {activeTestAd && (
         <TestAdOverlay
@@ -1671,6 +2567,52 @@ export default function App() {
           forceTestMode={appConfig.forceTestAds}
           onClose={() => setActiveTestAd(null)}
         />
+      )}
+
+      {/* GDPR / AdMob UMP Ad Privacy Consent Dialog (shown after splash until chosen) */}
+      {!showSplash &&
+        showConsentModal &&
+        appConfig.adsEnabled &&
+        modal !== 'LEGAL' &&
+        screen !== 'ADMIN' && (
+          <AdConsentModal
+            currentChoice={adConsent}
+            onSelectChoice={handleSelectAdConsent}
+            onOpenPrivacyPolicy={() => {
+              soundEngine.playClick();
+              setModal('LEGAL');
+            }}
+          />
+        )}
+
+      {/* Visual Social / WhatsApp Score Card Share Modal */}
+      {sharePayload && (
+        <ShareCardModal
+          payload={sharePayload}
+          onShared={(method) => {
+            trackEvent('share', {
+              method,
+              content_type: sharePayload.kind,
+              platform: getNativePlatform(),
+            });
+            showToast(
+              method === 'download_png'
+                ? 'Score Card PNG saved!'
+                : method === 'copy_link'
+                ? 'Challenge link copied!'
+                : 'Thanks for sharing Arrow Escape!'
+            );
+          }}
+          onClose={() => {
+            soundEngine.playClick();
+            setSharePayload(null);
+          }}
+        />
+      )}
+
+      {/* Play Store Glossy Launch Splash Screen */}
+      {showSplash && (
+        <SplashScreenOverlay onFinished={() => setShowSplash(false)} />
       )}
     </main>
   );

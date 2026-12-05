@@ -61,6 +61,8 @@ export interface LevelData {
   arrows: ArrowData[];
   isEndless?: boolean;
   isDaily?: boolean;
+  isBoss?: boolean;
+  bossTier?: 'mini' | 'super';
   endlessSize?: 'small' | 'medium' | 'large';
 }
 
@@ -162,7 +164,8 @@ export type ModalId =
   | 'SETTINGS'
   | 'REWARDS'
   | 'RATE_US'
-  | 'LEGAL';
+  | 'LEGAL'
+  | 'MISSIONS';
 
 export type GameMode = 'arrow_out' | 'bird_escape';
 

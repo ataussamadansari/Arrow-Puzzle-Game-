@@ -28,7 +28,11 @@ import {
   Users,
   Wrench,
 } from 'lucide-react';
-import { AnalyticsStatus } from '../analytics';
+import {
+  AnalyticsStatus,
+  initAnalytics,
+  trackEvent,
+} from '../analytics';
 import {
   adminDeleteLeaderboardEntry,
   adminDeletePlayer,
@@ -551,7 +555,7 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                     <div className="flex items-center gap-2">
                       <Activity className="h-4 w-4 text-emerald-400" />
                       <h2 className="text-sm font-bold text-white">
-                        Google Analytics 4
+                        Google Analytics 4 Activity
                       </h2>
                     </div>
                     <span
@@ -567,6 +571,72 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                   <p className="mt-1.5 text-xs text-slate-400">
                     ID: <span className="font-mono text-slate-200">{analyticsStatus.maskedId}</span> · {analyticsStatus.eventsTracked} events tracked this session.
                   </p>
+                  {!analyticsStatus.enabled && (
+                    <p className="mt-1.5 text-[11px] text-amber-300/90">
+                      Add <span className="font-mono font-bold">GA_MEASUREMENT_ID</span> (e.g. <span className="font-mono">G-XXXXXXXXXX</span>) in Secrets to stream live events to GA4.
+                    </p>
+                  )}
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        trackEvent('admin_test_ping', {
+                          platform: getNativePlatform(),
+                        });
+                        onToast(
+                          analyticsStatus.enabled
+                            ? 'Test event sent to Google Analytics 4!'
+                            : 'Event logged locally (add GA_MEASUREMENT_ID to send to GA4).'
+                        );
+                      }}
+                      className="rounded-lg bg-emerald-500/20 px-2.5 py-1 text-[11px] font-bold text-emerald-300 hover:bg-emerald-500/30"
+                    >
+                      Send Test Event
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void initAnalytics(true).then((st) => {
+                          onToast(
+                            st.enabled
+                              ? `GA4 connected (${st.maskedId})`
+                              : 'GA_MEASUREMENT_ID secret still not set.'
+                          );
+                        });
+                      }}
+                      className="rounded-lg bg-slate-800 px-2.5 py-1 text-[11px] font-bold text-slate-200 hover:bg-slate-700"
+                    >
+                      Recheck Secret
+                    </button>
+                  </div>
+                  {analyticsStatus.recentEvents.length > 0 && (
+                    <div className="mt-3 max-h-32 space-y-1 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60 p-2 no-scrollbar">
+                      {analyticsStatus.recentEvents.slice(0, 8).map((ev, idx) => (
+                        <div
+                          key={`${ev.name}-${ev.time}-${idx}`}
+                          className="flex items-center justify-between gap-2 text-[11px]"
+                        >
+                          <div className="min-w-0 truncate">
+                            <span className="font-mono font-bold text-sky-300">
+                              {ev.name}
+                            </span>
+                            {ev.summary && (
+                              <span className="ml-1.5 text-slate-400">
+                                {ev.summary}
+                              </span>
+                            )}
+                          </div>
+                          <span
+                            className={`shrink-0 font-mono text-[10px] ${
+                              ev.sentToGa ? 'text-emerald-400' : 'text-amber-300'
+                            }`}
+                          >
+                            {ev.sentToGa ? 'GA4 ✓' : 'Local'} · {ev.time}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 

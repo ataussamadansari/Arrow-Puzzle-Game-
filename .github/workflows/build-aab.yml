@@ -59,6 +59,15 @@ jobs:
           fi
           npx cap sync android
 
+      - name: Generate Android Launcher Icons & Splash Assets
+        run: |
+          mkdir -p resources
+          convert public/icon-512.jpg -resize 1024x1024^ -gravity center -extent 1024x1024 resources/icon-only.png
+          cp resources/icon-only.png resources/icon-foreground.png
+          convert -size 1024x1024 xc:"#0086E6" resources/icon-background.png
+          convert public/splash.jpg -resize 2732x2732^ -gravity center -extent 2732x2732 resources/splash.png
+          npx --yes @capacitor/assets generate --android --iconBackgroundColor "#0086E6" --splashBackgroundColor "#0086E6" || true
+
       - name: Configure AdMob App ID and App Version
         env:
           ADMOB_APP_ID: ${{ secrets.ADMOB_APP_ID }}

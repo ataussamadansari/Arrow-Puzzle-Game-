@@ -1,7 +1,10 @@
 import React from 'react';
 import { User } from 'firebase/auth';
 import {
+  Award,
   Calendar,
+  Crown,
+  Flame,
   Gamepad2,
   LogIn,
   Megaphone,
@@ -11,6 +14,7 @@ import {
   ShieldCheck,
   Trophy,
 } from 'lucide-react';
+import { getBossTierForLevel, getStreakBonusInfo } from '../game/streak';
 import { AppConfig, SavedProgress } from '../game/types';
 import { CoinPill, SettingsCircleButton } from './Chrome';
 import {
@@ -28,12 +32,15 @@ interface HomeScreenProps {
   canClaimDaily: boolean;
   dailyChallengePending: boolean;
   adFreeRemainingMs: number;
+  claimableMissionsCount: number;
+  winStreak: number;
   onPlayCurrent: () => void;
   onOpenJourney: () => void;
   onOpenLeaderboard: () => void;
   onStartDailyChallenge: () => void;
   onOpenModeSelect: () => void;
   onOpenDailyReward: () => void;
+  onOpenMissions: () => void;
   onOpenThemes: () => void;
   onOpenProfile: () => void;
   onOpenAdmin: () => void;
@@ -51,12 +58,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   canClaimDaily,
   dailyChallengePending,
   adFreeRemainingMs,
+  claimableMissionsCount,
+  winStreak,
   onPlayCurrent,
   onOpenJourney,
   onOpenLeaderboard,
   onStartDailyChallenge,
   onOpenModeSelect,
   onOpenDailyReward,
+  onOpenMissions,
   onOpenThemes,
   onOpenProfile,
   onOpenAdmin,
@@ -75,6 +85,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const currentLevel = appConfig.infiniteLevelsEnabled
     ? Math.max(1, progress.highestUnlocked)
     : Math.min(24, Math.max(1, progress.highestUnlocked));
+  const currentBossTier = getBossTierForLevel(currentLevel);
+  const streakInfo = getStreakBonusInfo(winStreak);
   const tierProgress = completedCount % 10;
   const playerRank = Math.floor(completedCount / 5) + 1;
   const rankPct = ((completedCount % 5) / 5) * 100;
@@ -155,15 +167,30 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </div>
       )}
 
-      {/* Active 1-Hour Rewarded Ad-Free Status Pill */}
-      {adFreeRemainingMs > 0 && (
-        <div className="mx-auto mt-2 px-4">
-          <div className="inline-flex items-center gap-1.5 rounded-full border-2 border-white/85 bg-[#15803D] px-3.5 py-1 font-display text-xs font-extrabold text-white shadow-md">
-            <ShieldCheck className="h-3.5 w-3.5 text-[#BBF7D0]" />
-            <span>
-              Ad-Free Active · {Math.ceil(adFreeRemainingMs / 60000)}m left
-            </span>
-          </div>
+      {/* Active Status Pills (Ad-Free & Win Streak) */}
+      {(adFreeRemainingMs > 0 || winStreak >= 2) && (
+        <div className="mx-auto mt-2 flex flex-wrap items-center justify-center gap-2 px-4">
+          {winStreak >= 2 && (
+            <div className="inline-flex items-center gap-1.5 rounded-full border-2 border-[#FDE047] bg-gradient-to-r from-[#EA580C] to-[#DC2626] px-3.5 py-1 font-display text-xs font-extrabold text-white shadow-md">
+              <Flame className="h-3.5 w-3.5 fill-[#FDE047] text-[#FDE047]" />
+              <span>
+                {winStreak} Win Streak · {streakInfo.label}
+              </span>
+            </div>
+          )}
+          {adFreeRemainingMs > 0 && (
+            <div className="inline-flex items-center gap-1.5 rounded-full border-2 border-white/85 bg-[#15803D] px-3.5 py-1 font-display text-xs font-extrabold text-white shadow-md">
+              <ShieldCheck className="h-3.5 w-3.5 text-[#BBF7D0]" />
+              <span>
+                Ad-Free Active ·{' '}
+                {adFreeRemainingMs >= 3600000
+                  ? `${Math.floor(adFreeRemainingMs / 3600000)}h ${Math.ceil(
+                      (adFreeRemainingMs % 3600000) / 60000
+                    )}m left`
+                  : `${Math.ceil(adFreeRemainingMs / 60000)}m left`}
+              </span>
+            </div>
+          )}
         </div>
       )}
 
@@ -187,6 +214,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <span className="font-display text-xl font-bold text-[#4A1C88] group-hover:text-[#7C3AED]">
               Level {currentLevel}
             </span>
+            {currentBossTier && (
+              <span
+                className={`inline-flex items-center gap-0.5 rounded-full px-2 py-0.5 font-display text-[10px] font-extrabold uppercase text-white shadow-xs ${
+                  currentBossTier === 'super'
+                    ? 'bg-gradient-to-r from-[#D97706] to-[#DC2626]'
+                    : 'bg-[#E11D48]'
+                }`}
+              >
+                <Crown className="h-3 w-3 fill-[#FDE047] text-[#FDE047]" />
+                <span>{currentBossTier === 'super' ? 'Super Boss' : 'Boss'}</span>
+              </span>
+            )}
             <span className="text-xs font-bold text-[#0284C7]">
               Map {appConfig.infiniteLevelsEnabled ? '∞' : ''} ▸
             </span>
@@ -216,8 +255,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           onClick={onPlayCurrent}
           className="btn-candy-gold mb-4 flex h-15 w-full max-w-[300px] items-center justify-center gap-3 rounded-full text-3xl font-extrabold tracking-wide whitespace-nowrap"
         >
-          <Play className="h-8 w-8 fill-[#6B2D00] text-[#6B2D00]" />
-          <span className="font-display">Play</span>
+          {currentBossTier ? (
+            <Crown className="h-8 w-8 fill-[#B91C1C] text-[#7F1D1D]" />
+          ) : (
+            <Play className="h-8 w-8 fill-[#6B2D00] text-[#6B2D00]" />
+          )}
+          <span className="font-display">
+            {currentBossTier === 'super'
+              ? 'Super Boss!'
+              : currentBossTier === 'mini'
+              ? 'Play Boss!'
+              : 'Play'}
+          </span>
         </button>
 
         {/* Feature Action Grid (respects Admin Module Toggles) */}
@@ -299,19 +348,38 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           )}
         </div>
 
-        {/* Mode Switch Pill (Arrow Out / Bird Escape) */}
-        {appConfig.birdModeEnabled && (
+        {/* Missions & Mode Switch Row */}
+        <div className="mt-2.5 flex w-full max-w-[350px] items-center gap-2">
           <button
             type="button"
-            onClick={onOpenModeSelect}
-            className="btn-candy-sky mt-2.5 flex h-11 w-full max-w-[350px] items-center justify-center gap-2 rounded-full font-display text-sm font-extrabold whitespace-nowrap"
+            onClick={onOpenMissions}
+            className="btn-candy-gold relative flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full px-3 font-display text-sm font-extrabold whitespace-nowrap"
           >
-            <Gamepad2 className="h-4 w-4 stroke-[2.6]" />
-            <span>
-              Mode: {progress.gameMode === 'bird_escape' ? 'Bird Escape' : 'Arrow Out'} · Change
-            </span>
+            {claimableMissionsCount > 0 && (
+              <span
+                className="absolute -right-1 -top-1.5 flex h-6 min-w-6 items-center justify-center rounded-full border-2 border-white bg-[#FF1F5A] px-1 font-display text-xs font-extrabold text-white shadow"
+                aria-label={`${claimableMissionsCount} mission rewards ready`}
+              >
+                {claimableMissionsCount}
+              </span>
+            )}
+            <Award className="h-4 w-4 stroke-[2.6]" />
+            <span>Missions</span>
           </button>
-        )}
+
+          {appConfig.birdModeEnabled && (
+            <button
+              type="button"
+              onClick={onOpenModeSelect}
+              className="btn-candy-sky flex h-11 flex-1 items-center justify-center gap-1.5 rounded-full px-3 font-display text-sm font-extrabold whitespace-nowrap"
+            >
+              <Gamepad2 className="h-4 w-4 stroke-[2.6]" />
+              <span className="truncate">
+                {progress.gameMode === 'bird_escape' ? 'Bird Mode' : 'Arrow Mode'}
+              </span>
+            </button>
+          )}
+        </div>
 
         {/* Privacy & Terms Footer Link */}
         <div className="mt-2.5 flex items-center gap-3 text-[11px] font-bold text-white/85">
