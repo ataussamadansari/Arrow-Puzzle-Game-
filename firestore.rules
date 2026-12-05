@@ -1,0 +1,448 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Global hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // Bootstrapped primary admin (verified runtime email) + explicit /admins/{uid} registry
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'sam.an.vns6@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidAvatarId(val) {
+      return val is string && val.size() <= 32 && val in [
+        'girl_teal',
+        'boy_headphones',
+        'black_cat',
+        'boy_purple',
+        'cute_robot',
+        'happy_fox',
+        'snow_owl',
+        'astronaut'
+      ];
+    }
+
+    function isValidMascotSkin(val) {
+      return val is string && val.size() <= 32 && val in [
+        'cyan',
+        'cool_lime',
+        'star_purple',
+        'rainbow',
+        'heart_pink',
+        'golden'
+      ];
+    }
+
+    function isValidArrowTheme(val) {
+      return val is string && val.size() <= 32 && val in [
+        'behance',
+        'candy',
+        'sunset',
+        'lagoon',
+        'ink'
+      ];
+    }
+
+    function isValidBgTheme(val) {
+      return val is string && val.size() <= 32 && val in [
+        'classic',
+        'berry',
+        'lagoon',
+        'twilight'
+      ];
+    }
+
+    function isValidGameMode(val) {
+      return val is string && val.size() <= 32 && val in ['arrow_out', 'bird_escape'];
+    }
+
+    function isValidUserProgress(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'playerName',
+          'avatarId',
+          'mascotSkin',
+          'unlockedSkins',
+          'arrowTheme',
+          'bgTheme',
+          'gameMode',
+          'highestUnlocked',
+          'totalStars',
+          'levelsCompleted',
+          'coins',
+          'chestProgress',
+          'dailyRewardDay',
+          'lastDailyClaimDate',
+          'lastDailyChallengeDate',
+          'endlessSolved',
+          'hasRated',
+          'levelStars',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'playerName',
+          'avatarId',
+          'mascotSkin',
+          'unlockedSkins',
+          'arrowTheme',
+          'bgTheme',
+          'gameMode',
+          'highestUnlocked',
+          'totalStars',
+          'levelsCompleted',
+          'coins',
+          'chestProgress',
+          'dailyRewardDay',
+          'lastDailyClaimDate',
+          'lastDailyChallengeDate',
+          'endlessSolved',
+          'hasRated',
+          'levelStars',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId &&
+        data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 20 &&
+        isValidAvatarId(data.avatarId) &&
+        isValidMascotSkin(data.mascotSkin) &&
+        data.unlockedSkins is list &&
+        data.unlockedSkins.size() >= 1 &&
+        data.unlockedSkins.size() <= 6 &&
+        data.unlockedSkins[0] is string &&
+        data.unlockedSkins.hasOnly(['cyan', 'cool_lime', 'star_purple', 'rainbow', 'heart_pink', 'golden']) &&
+        isValidArrowTheme(data.arrowTheme) &&
+        isValidBgTheme(data.bgTheme) &&
+        isValidGameMode(data.gameMode) &&
+        data.highestUnlocked is int && data.highestUnlocked >= 1 && data.highestUnlocked <= 100000 &&
+        data.totalStars is int && data.totalStars >= 0 && data.totalStars <= 300000 &&
+        data.levelsCompleted is int && data.levelsCompleted >= 0 && data.levelsCompleted <= 100000 &&
+        data.coins is int && data.coins >= 0 && data.coins <= 10000000 &&
+        data.chestProgress is int && data.chestProgress >= 0 && data.chestProgress <= 5 &&
+        data.dailyRewardDay is int && data.dailyRewardDay >= 1 && data.dailyRewardDay <= 7 &&
+        data.lastDailyClaimDate is string && data.lastDailyClaimDate.size() <= 16 &&
+        data.lastDailyChallengeDate is string && data.lastDailyChallengeDate.size() <= 16 &&
+        data.endlessSolved is int && data.endlessSolved >= 0 && data.endlessSolved <= 100000 &&
+        data.hasRated is bool &&
+        data.levelStars is map && data.levelStars.size() <= 2000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLeaderboardEntry(data, userId) {
+      return data.keys().hasAll([
+          'uid',
+          'playerName',
+          'avatarId',
+          'highestLevel',
+          'totalStars',
+          'levelsCompleted',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid',
+          'playerName',
+          'avatarId',
+          'highestLevel',
+          'totalStars',
+          'levelsCompleted',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId &&
+        data.playerName is string && data.playerName.size() >= 1 && data.playerName.size() <= 20 &&
+        isValidAvatarId(data.avatarId) &&
+        data.highestLevel is int && data.highestLevel >= 1 && data.highestLevel <= 100000 &&
+        data.totalStars is int && data.totalStars >= 0 && data.totalStars <= 300000 &&
+        data.levelsCompleted is int && data.levelsCompleted >= 0 && data.levelsCompleted <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAppConfig(data) {
+      return data.keys().hasAll([
+          'dailyChallengeEnabled',
+          'dailyRewardsEnabled',
+          'leaderboardEnabled',
+          'themesShopEnabled',
+          'birdModeEnabled',
+          'rateUsEnabled',
+          'infiniteLevelsEnabled',
+          'maintenanceMode',
+          'maintenanceMessage',
+          'announcementBanner',
+          'adsEnabled',
+          'forceTestAds',
+          'bannerAdsEnabled',
+          'interstitialEnabled',
+          'interstitialEveryNLevels',
+          'rewardedAdsEnabled',
+          'rewardedCoinsAmount',
+          'levelWinCoins',
+          'dailyChallengeCoins',
+          'chestBonusCoins',
+          'lifeRefillCost',
+          'privacyPolicyTitle',
+          'privacyPolicyContent',
+          'termsTitle',
+          'termsContent',
+          'supportEmail',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'dailyChallengeEnabled',
+          'dailyRewardsEnabled',
+          'leaderboardEnabled',
+          'themesShopEnabled',
+          'birdModeEnabled',
+          'rateUsEnabled',
+          'infiniteLevelsEnabled',
+          'maintenanceMode',
+          'maintenanceMessage',
+          'announcementBanner',
+          'adsEnabled',
+          'forceTestAds',
+          'bannerAdsEnabled',
+          'interstitialEnabled',
+          'interstitialEveryNLevels',
+          'rewardedAdsEnabled',
+          'rewardedCoinsAmount',
+          'levelWinCoins',
+          'dailyChallengeCoins',
+          'chestBonusCoins',
+          'lifeRefillCost',
+          'privacyPolicyTitle',
+          'privacyPolicyContent',
+          'termsTitle',
+          'termsContent',
+          'supportEmail',
+          'updatedBy',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.dailyChallengeEnabled is bool &&
+        data.dailyRewardsEnabled is bool &&
+        data.leaderboardEnabled is bool &&
+        data.themesShopEnabled is bool &&
+        data.birdModeEnabled is bool &&
+        data.rateUsEnabled is bool &&
+        data.infiniteLevelsEnabled is bool &&
+        data.maintenanceMode is bool &&
+        data.maintenanceMessage is string && data.maintenanceMessage.size() <= 300 &&
+        data.announcementBanner is string && data.announcementBanner.size() <= 240 &&
+        data.adsEnabled is bool &&
+        data.forceTestAds is bool &&
+        data.bannerAdsEnabled is bool &&
+        data.interstitialEnabled is bool &&
+        data.interstitialEveryNLevels is int && data.interstitialEveryNLevels >= 1 && data.interstitialEveryNLevels <= 10 &&
+        data.rewardedAdsEnabled is bool &&
+        data.rewardedCoinsAmount is int && data.rewardedCoinsAmount >= 10 && data.rewardedCoinsAmount <= 5000 &&
+        data.levelWinCoins is int && data.levelWinCoins >= 10 && data.levelWinCoins <= 2000 &&
+        data.dailyChallengeCoins is int && data.dailyChallengeCoins >= 10 && data.dailyChallengeCoins <= 5000 &&
+        data.chestBonusCoins is int && data.chestBonusCoins >= 50 && data.chestBonusCoins <= 10000 &&
+        data.lifeRefillCost is int && data.lifeRefillCost >= 50 && data.lifeRefillCost <= 5000 &&
+        data.privacyPolicyTitle is string && data.privacyPolicyTitle.size() >= 1 && data.privacyPolicyTitle.size() <= 100 &&
+        data.privacyPolicyContent is string && data.privacyPolicyContent.size() >= 1 && data.privacyPolicyContent.size() <= 10000 &&
+        data.termsTitle is string && data.termsTitle.size() >= 1 && data.termsTitle.size() <= 100 &&
+        data.termsContent is string && data.termsContent.size() >= 1 && data.termsContent.size() <= 10000 &&
+        data.supportEmail is string && data.supportEmail.size() <= 120 &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRole(data, userId) {
+      return data.keys().hasAll(['uid', 'label', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'label', 'grantedBy', 'createdAt']) &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid == userId &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 60 &&
+        data.grantedBy is string && data.grantedBy.size() >= 1 && data.grantedBy.size() <= 128 && data.grantedBy == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    // 1. Private player cloud save (+ Admin Data Management)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid >= '';
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserProgress(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProgress(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'playerName',
+            'avatarId',
+            'mascotSkin',
+            'unlockedSkins',
+            'arrowTheme',
+            'bgTheme',
+            'gameMode',
+            'highestUnlocked',
+            'totalStars',
+            'levelsCompleted',
+            'coins',
+            'chestProgress',
+            'dailyRewardDay',
+            'lastDailyClaimDate',
+            'lastDailyChallengeDate',
+            'endlessSolved',
+            'hasRated',
+            'levelStars',
+            'updatedAt'
+          ])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'playerName',
+            'highestUnlocked',
+            'totalStars',
+            'levelsCompleted',
+            'coins',
+            'levelStars',
+            'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. Public PII-free global leaderboard (+ Admin Moderation)
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin() || (resource != null && existing().totalStars >= 0));
+      allow list: if isSignedIn() && resource.data.totalStars >= 0;
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().uid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidLeaderboardEntry(incoming(), userId) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'playerName',
+            'avatarId',
+            'highestLevel',
+            'totalStars',
+            'levelsCompleted',
+            'updatedAt'
+          ])) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'playerName',
+            'highestLevel',
+            'totalStars',
+            'levelsCompleted',
+            'updatedAt'
+          ]))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 3. Global App Configuration (Public PII-free read, Admin-only write)
+    match /config/{configId} {
+      allow get: if isValidId(configId) && configId == 'app';
+      allow list: if false;
+      allow create: if isAdmin() &&
+        isValidId(configId) &&
+        configId == 'app' &&
+        isValidAppConfig(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(configId) &&
+        configId == 'app' &&
+        isValidAppConfig(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'dailyChallengeEnabled',
+          'dailyRewardsEnabled',
+          'leaderboardEnabled',
+          'themesShopEnabled',
+          'birdModeEnabled',
+          'rateUsEnabled',
+          'infiniteLevelsEnabled',
+          'maintenanceMode',
+          'maintenanceMessage',
+          'announcementBanner',
+          'adsEnabled',
+          'forceTestAds',
+          'bannerAdsEnabled',
+          'interstitialEnabled',
+          'interstitialEveryNLevels',
+          'rewardedAdsEnabled',
+          'rewardedCoinsAmount',
+          'levelWinCoins',
+          'dailyChallengeCoins',
+          'chestBonusCoins',
+          'lifeRefillCost',
+          'privacyPolicyTitle',
+          'privacyPolicyContent',
+          'termsTitle',
+          'termsContent',
+          'supportEmail',
+          'updatedBy',
+          'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 4. Admin Role Registry
+    match /admins/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin() && resource.data.uid >= '';
+      allow create: if isAdmin() &&
+        isValidId(userId) &&
+        isValidAdminRole(incoming(), userId) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+  }
+}

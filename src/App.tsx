@@ -1,41 +1,116 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, User } from 'firebase/auth';
+import { Shield, Wrench } from 'lucide-react';
+import { AdminPanelScreen } from './components/AdminPanelScreen';
+import { FloatingArrowsBackdrop } from './components/GameArt';
 import { GameHUD } from './components/GameHUD';
 import {
-  GameOverModal,
-  LevelSelectModal,
-  PauseModal,
+  DailyRewardModal,
+  LegalModal,
+  OutOfLivesModal,
+  PausedModal,
+  RateUsModal,
+  RewardsModal,
+  SettingsModal,
   VictoryModal,
-} from './components/Overlays';
-import { TitleScreen } from './components/TitleScreen';
+} from './components/GameModals';
+import { HomeScreen } from './components/HomeScreen';
+import { JourneyScreen } from './components/JourneyScreen';
+import { LeaderboardScreen } from './components/LeaderboardScreen';
+import { ModeSelectScreen } from './components/ModeSelectScreen';
+import {
+  FALLBACK_SERVER_AD_CONFIG,
+  TestAdConfig,
+  TestAdOverlay,
+  TestBannerAd,
+} from './components/TestAdOverlay';
+import { ProfileScreen, ThemesScreen } from './components/ThemesAndProfile';
+import {
+  AnalyticsStatus,
+  getAnalyticsStatus,
+  initAnalytics,
+  trackEvent,
+  trackScreenView,
+} from './analytics';
+import {
+  auth,
+  checkIsAdmin,
+  DEFAULT_APP_CONFIG,
+  loadAppConfig,
+  loadCloudProgress,
+  signInWithGoogle,
+  signOutUser,
+  syncCloudProgressAndLeaderboard,
+} from './firebase';
+import {
+  getNativePlatform,
+  hideNativeBannerAd,
+  initNativeMobileShell,
+  isNativeApp,
+  showNativeBannerAd,
+  showNativeInterstitialAd,
+  showNativeRewardedAd,
+  triggerNativeHaptic,
+} from './native/capacitorBridge';
 import { soundEngine } from './game/audio';
 import {
   findBlocker,
+  generateDailyChallengeLevel,
   generateEndlessLevel,
-  generateTitleDemoBoard,
   getCampaignLevel,
-  LEVEL_CONFIGS,
   pickBestHintArrow,
 } from './game/generator';
 import { ArrowBoardEngine } from './game/renderer';
 import {
+  AppConfig,
   ArrowData,
-  GameState,
+  ArrowThemeId,
+  AvatarId,
+  BgThemeId,
+  GameMode,
   HintState,
   LevelData,
+  MascotSkinId,
+  ModalId,
   MoveRecord,
   SavedProgress,
+  ScreenId,
+  ServerAdConfig,
 } from './game/types';
 
-const STORAGE_KEY = 'arrow_escape_progress_v1';
+const STORAGE_KEY = 'arrow_escape_arcade_v2';
 const MAX_HEARTS = 3;
+
+function getTodayKey(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
 
 const DEFAULT_PROGRESS: SavedProgress = {
   highestUnlocked: 1,
   levels: {},
   endlessSolved: 0,
-  inkMode: 'swiss',
-  muted: false,
+  coins: 1250,
+  chestProgress: 0,
+  dailyRewardDay: 1,
+  lastDailyClaimDate: null,
+  lastDailyChallengeDate: null,
+  playerName: 'Player',
+  avatarId: 'girl_teal',
+  mascotSkin: 'cyan',
+  unlockedSkins: ['cyan', 'cool_lime', 'star_purple', 'rainbow', 'heart_pink'],
+  arrowTheme: 'behance',
+  bgTheme: 'classic',
+  gameMode: 'arrow_out',
+  soundEnabled: true,
+  musicEnabled: false,
+  vibrationEnabled: true,
+  testAdsEnabled: true,
   showSightline: false,
+  hasRated: false,
 };
 
 function loadProgress(): SavedProgress {
@@ -44,69 +119,307 @@ function loadProgress(): SavedProgress {
     if (!raw) return DEFAULT_PROGRESS;
     const parsed = JSON.parse(raw) as Partial<SavedProgress>;
     return {
-      highestUnlocked:
-        typeof parsed.highestUnlocked === 'number'
-          ? parsed.highestUnlocked
-          : 1,
-      levels: parsed.levels && typeof parsed.levels === 'object' ? parsed.levels : {},
-      endlessSolved:
-        typeof parsed.endlessSolved === 'number' ? parsed.endlessSolved : 0,
-      inkMode: parsed.inkMode === 'monochrome' ? 'monochrome' : 'swiss',
-      muted: Boolean(parsed.muted),
-      showSightline: Boolean(parsed.showSightline),
+      ...DEFAULT_PROGRESS,
+      ...parsed,
+      testAdsEnabled:
+        typeof parsed.testAdsEnabled === 'boolean'
+          ? parsed.testAdsEnabled
+          : true,
+      levels:
+        parsed.levels && typeof parsed.levels === 'object' ? parsed.levels : {},
+      unlockedSkins: Array.isArray(parsed.unlockedSkins)
+        ? (parsed.unlockedSkins as MascotSkinId[])
+        : DEFAULT_PROGRESS.unlockedSkins,
     };
   } catch {
     return DEFAULT_PROGRESS;
   }
 }
 
+function mergeLocalAndCloudProgress(
+  local: SavedProgress,
+  cloud: Partial<SavedProgress>,
+  fallbackDisplayName?: string | null
+): SavedProgress {
+  const mergedLevels: SavedProgress['levels'] = { ...local.levels };
+  if (cloud.levels) {
+    for (const [key, cloudRec] of Object.entries(cloud.levels)) {
+      const num = Number(key);
+      const localRec = mergedLevels[num];
+      if (!localRec) {
+        mergedLevels[num] = cloudRec;
+      } else {
+        mergedLevels[num] = {
+          completed: localRec.completed || cloudRec.completed,
+          bestStars: Math.max(localRec.bestStars || 0, cloudRec.bestStars || 0),
+          bestMoves: localRec.bestMoves || cloudRec.bestMoves || 0,
+        };
+      }
+    }
+  }
+
+  const skinSet = new Set<MascotSkinId>([
+    ...local.unlockedSkins,
+    ...(cloud.unlockedSkins ?? []),
+  ]);
+
+  const chosenName =
+    cloud.playerName && cloud.playerName !== 'Player'
+      ? cloud.playerName
+      : local.playerName !== 'Player'
+      ? local.playerName
+      : (fallbackDisplayName?.split(' ')[0] || 'Player').slice(0, 20);
+
+  return {
+    ...local,
+    ...cloud,
+    playerName: chosenName,
+    levels: mergedLevels,
+    highestUnlocked: Math.max(local.highestUnlocked, cloud.highestUnlocked ?? 1),
+    coins: Math.max(local.coins, cloud.coins ?? 0),
+    endlessSolved: Math.max(local.endlessSolved, cloud.endlessSolved ?? 0),
+    unlockedSkins: Array.from(skinSet),
+    // Keep local device preferences
+    soundEnabled: local.soundEnabled,
+    musicEnabled: local.musicEnabled,
+    vibrationEnabled: local.vibrationEnabled,
+    testAdsEnabled: local.testAdsEnabled,
+    showSightline: local.showSightline,
+  };
+}
+
 export default function App() {
   const [progress, setProgress] = useState<SavedProgress>(() => {
-    const p = loadProgress();
-    soundEngine.setMuted(p.muted);
-    return p;
+    const loaded = loadProgress();
+    soundEngine.configure({
+      soundEnabled: loaded.soundEnabled,
+      musicEnabled: loaded.musicEnabled,
+      vibrationEnabled: loaded.vibrationEnabled,
+    });
+    return loaded;
   });
 
-  const [gameState, setGameState] = useState<GameState>('TITLE_MENU');
-  const [returnStateFromLevels, setReturnStateFromLevels] = useState<
-    'TITLE_MENU' | 'PLAYING'
-  >('TITLE_MENU');
-
-  const [level, setLevel] = useState<LevelData>(() =>
-    generateTitleDemoBoard(881)
+  const [user, setUser] = useState<User | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [appConfig, setAppConfig] = useState<AppConfig>(DEFAULT_APP_CONFIG);
+  const [serverAdConfig, setServerAdConfig] = useState<ServerAdConfig>(
+    FALLBACK_SERVER_AD_CONFIG
   );
+  const [analyticsStatus, setAnalyticsStatus] = useState<AnalyticsStatus>(() =>
+    getAnalyticsStatus()
+  );
+
+  const [screen, setScreen] = useState<ScreenId>('HOME');
+  const [modal, setModal] = useState<ModalId>(null);
+  const [activeTestAd, setActiveTestAd] = useState<TestAdConfig | null>(null);
+  const [themesReturnScreen, setThemesReturnScreen] = useState<ScreenId>('HOME');
+  const [leaderboardReturnScreen, setLeaderboardReturnScreen] =
+    useState<ScreenId>('HOME');
+  const [toast, setToast] = useState<string | null>(null);
+
+  const [level, setLevel] = useState<LevelData>(() => getCampaignLevel(1));
   const [activeArrows, setActiveArrows] = useState<ArrowData[]>([]);
   const [hearts, setHearts] = useState<number>(MAX_HEARTS);
-  const [movesCount, setMovesCount] = useState<number>(0);
-  const [hintsUsed, setHintsUsed] = useState<number>(0);
   const [hint, setHint] = useState<HintState | null>(null);
   const [undoStack, setUndoStack] = useState<MoveRecord[]>([]);
   const [zoom, setZoom] = useState<number>(1);
+  const [lastVictoryCoins, setLastVictoryCoins] = useState<number>(100);
+  const [lastChestBonus, setLastChestBonus] = useState<boolean>(false);
 
-  // Refs so Canvas engine callbacks always read the freshest state without recreating the loop
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<ArrowBoardEngine | null>(null);
   const activeArrowsRef = useRef<ArrowData[]>(activeArrows);
   const levelRef = useRef<LevelData>(level);
   const heartsRef = useRef<number>(hearts);
-  const gameStateRef = useRef<GameState>(gameState);
+  const screenRef = useRef<ScreenId>(screen);
+  const modalRef = useRef<ModalId>(modal);
+  const activeTestAdRef = useRef<TestAdConfig | null>(activeTestAd);
+  const gameModeRef = useRef<GameMode>(progress.gameMode);
+  const progressRef = useRef<SavedProgress>(progress);
+  const userRef = useRef<User | null>(user);
+  const appConfigRef = useRef<AppConfig>(appConfig);
   const victoryTimerRef = useRef<number | null>(null);
-  const demoSeedRef = useRef<number>(881);
+  const toastTimerRef = useRef<number | null>(null);
+  const cloudSyncTimerRef = useRef<number | null>(null);
+  const clearsSinceAdRef = useRef<number>(0);
+  const cloudReadyRef = useRef<boolean>(false);
 
   activeArrowsRef.current = activeArrows;
   levelRef.current = level;
   heartsRef.current = hearts;
-  gameStateRef.current = gameState;
+  screenRef.current = screen;
+  modalRef.current = modal;
+  activeTestAdRef.current = activeTestAd;
+  gameModeRef.current = progress.gameMode;
+  progressRef.current = progress;
+  userRef.current = user;
+  appConfigRef.current = appConfig;
 
-  // Persist progress changes
+  const todayKey = getTodayKey();
+  const canClaimDaily = progress.lastDailyClaimDate !== todayKey;
+  const dailyChallengePending = progress.lastDailyChallengeDate !== todayKey;
+
+  const showToast = useCallback((msg: string) => {
+    setToast(msg);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToast(null);
+    }, 2400);
+  }, []);
+
+  // Debounced Cloud Sync (saves quota & keeps Firestore + Leaderboard always fresh)
+  const scheduleCloudSync = useCallback((nextProgress: SavedProgress) => {
+    const activeUser = userRef.current;
+    if (!activeUser || !cloudReadyRef.current) return;
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+    }
+    cloudSyncTimerRef.current = window.setTimeout(() => {
+      syncCloudProgressAndLeaderboard(activeUser, nextProgress).catch((err) => {
+        console.error('Cloud sync failed:', err);
+      });
+    }, 1200);
+  }, []);
+
+  const refreshServerAdConfig = useCallback(async () => {
+    try {
+      const res = await fetch('/api/ads-config', { cache: 'no-store' });
+      if (res.ok) {
+        const data = (await res.json()) as ServerAdConfig;
+        if (data && data.units) {
+          setServerAdConfig(data);
+        }
+      }
+    } catch {
+      // Fallback to test ad IDs if API unavailable
+    }
+  }, []);
+
+  // Load global admin AppConfig, server secret Ad IDs, and Google Analytics 4 on startup
   useEffect(() => {
-    soundEngine.setMuted(progress.muted);
+    void loadAppConfig().then((cfg) => setAppConfig(cfg));
+    void refreshServerAdConfig();
+    void initAnalytics().then((status) => setAnalyticsStatus(status));
+  }, [refreshServerAdConfig]);
+
+  // Track GA4 screen_view whenever screen changes
+  useEffect(() => {
+    trackScreenView(screen, getNativePlatform());
+    setAnalyticsStatus(getAnalyticsStatus());
+  }, [screen]);
+
+  // Capacitor native mobile shell (StatusBar + Android hardware back button)
+  useEffect(() => {
+    return initNativeMobileShell(() => {
+      if (activeTestAdRef.current !== null) return true;
+      if (modalRef.current !== null) {
+        if (modalRef.current !== 'OUT_OF_LIVES') {
+          setModal(null);
+        }
+        return true;
+      }
+      if (screenRef.current === 'PLAYING') {
+        setModal('PAUSED');
+        return true;
+      }
+      if (screenRef.current !== 'HOME') {
+        setScreen('HOME');
+        return true;
+      }
+      return false;
+    });
+  }, []);
+
+  // Firebase Auth listener + Admin RBAC check + initial Cloud Merge
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
+      setUser(firebaseUser);
+      setAuthLoading(false);
+
+      if (!firebaseUser) {
+        setIsAdmin(false);
+        cloudReadyRef.current = false;
+        return;
+      }
+
+      const adminStatus = await checkIsAdmin(firebaseUser);
+      setIsAdmin(adminStatus);
+
+      try {
+        const cloud = await loadCloudProgress(firebaseUser.uid);
+        let merged = progressRef.current;
+        if (cloud) {
+          merged = mergeLocalAndCloudProgress(
+            progressRef.current,
+            cloud,
+            firebaseUser.displayName
+          );
+        } else if (
+          progressRef.current.playerName === 'Player' &&
+          firebaseUser.displayName
+        ) {
+          merged = {
+            ...progressRef.current,
+            playerName: firebaseUser.displayName.split(' ')[0].slice(0, 20),
+          };
+        }
+        setProgress(merged);
+        cloudReadyRef.current = true;
+        await syncCloudProgressAndLeaderboard(firebaseUser, merged);
+      } catch (err) {
+        console.error('Failed initial cloud sync:', err);
+        cloudReadyRef.current = true;
+      }
+    });
+
+    return () => {
+      unsubscribe();
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    soundEngine.playClick();
+    try {
+      const signedInUser = await signInWithGoogle();
+      trackEvent('login', { method: 'google', platform: getNativePlatform() });
+      showToast(
+        `Welcome, ${signedInUser.displayName?.split(' ')[0] || 'Player'}!`
+      );
+    } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code !== 'auth/popup-closed-by-user') {
+        showToast('Sign-in was cancelled or blocked.');
+      }
+    }
+  }, [showToast]);
+
+  const handleSignOut = useCallback(async () => {
+    soundEngine.playClick();
+    await signOutUser();
+    showToast('Signed out. Local progress kept.');
+  }, [showToast]);
+
+  useEffect(() => {
+    soundEngine.configure({
+      soundEnabled: progress.soundEnabled,
+      musicEnabled: progress.musicEnabled,
+      vibrationEnabled: progress.vibrationEnabled,
+    });
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(progress));
     } catch {
-      // Ignore storage quota errors in sandboxed iframes
+      // Ignore storage quota issues
     }
-  }, [progress]);
+    if (userRef.current && cloudReadyRef.current) {
+      scheduleCloudSync(progress);
+    }
+  }, [progress, scheduleCloudSync]);
 
   const clearVictoryTimer = () => {
     if (victoryTimerRef.current !== null) {
@@ -115,48 +428,205 @@ export default function App() {
     }
   };
 
-  const loadBoard = useCallback((nextLevel: LevelData, nextState: GameState) => {
+  const launchBoard = useCallback((nextLevel: LevelData) => {
     clearVictoryTimer();
     setLevel(nextLevel);
     setActiveArrows(nextLevel.arrows);
     setHearts(MAX_HEARTS);
-    setMovesCount(0);
-    setHintsUsed(0);
     setHint(null);
     setUndoStack([]);
-    setGameState(nextState);
-    engineRef.current?.setLevel(nextLevel, nextLevel.arrows, true);
+    setModal(null);
+    setScreen('PLAYING');
+    trackEvent('level_start', {
+      level_number: nextLevel.levelNumber,
+      mode: gameModeRef.current,
+      is_daily: Boolean(nextLevel.isDaily),
+      is_endless: Boolean(nextLevel.isEndless),
+    });
+    window.requestAnimationFrame(() => {
+      engineRef.current?.setLevel(nextLevel, nextLevel.arrows, true);
+    });
   }, []);
 
   const startCampaignLevel = useCallback(
     (levelNumber: number) => {
+      // Strict single-level frontier lock: never launch above highestUnlocked
+      const safeLevel = Math.min(
+        progress.highestUnlocked,
+        Math.max(1, levelNumber)
+      );
       soundEngine.playClick();
-      const next = getCampaignLevel(levelNumber);
-      loadBoard(next, 'PLAYING');
+      launchBoard(getCampaignLevel(safeLevel));
     },
-    [loadBoard]
+    [launchBoard, progress.highestUnlocked]
   );
 
-  const startEndlessLevel = useCallback(
-    (size: 'small' | 'medium' | 'large') => {
+  const startDailyChallenge = useCallback(() => {
+    soundEngine.playClick();
+    launchBoard(generateDailyChallengeLevel(getTodayKey()));
+  }, [launchBoard]);
+
+  const startEndlessBoard = useCallback(
+    (size: 'small' | 'medium' | 'large' = 'medium') => {
       soundEngine.playClick();
-      const next = generateEndlessLevel(size, Date.now());
-      loadBoard(next, 'PLAYING');
+      launchBoard(generateEndlessLevel(size, Date.now()));
     },
-    [loadBoard]
+    [launchBoard]
   );
 
-  const spawnFreshTitleDemo = useCallback(() => {
-    demoSeedRef.current += 37;
-    const demo = generateTitleDemoBoard(demoSeedRef.current);
-    setLevel(demo);
-    setActiveArrows(demo.arrows);
-    engineRef.current?.setLevel(demo, demo.arrows, true);
-  }, []);
+  const adsRuntimeActive = appConfig.adsEnabled && progress.testAdsEnabled;
+  const shouldUseTestAdIds =
+    appConfig.forceTestAds || serverAdConfig.mode !== 'live';
 
-  // Core tap handler invoked by the Canvas engine
+  // Native Capacitor AdMob bottom banner lifecycle
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    const showBanner =
+      adsRuntimeActive &&
+      appConfig.bannerAdsEnabled &&
+      screen !== 'PLAYING' &&
+      screen !== 'ADMIN';
+
+    if (showBanner) {
+      void showNativeBannerAd(serverAdConfig.units.banner, shouldUseTestAdIds);
+    } else {
+      void hideNativeBannerAd();
+    }
+    return () => {
+      void hideNativeBannerAd();
+    };
+  }, [
+    adsRuntimeActive,
+    appConfig.bannerAdsEnabled,
+    screen,
+    serverAdConfig.units.banner,
+    shouldUseTestAdIds,
+  ]);
+
+  const triggerCoinRewardAd = useCallback(() => {
+    soundEngine.playClick();
+    setModal(null);
+    const rewardCoins = appConfig.rewardedCoinsAmount;
+    const grantCoins = () => {
+      soundEngine.playCoin();
+      triggerNativeHaptic('success', progressRef.current.vibrationEnabled);
+      setProgress((p) => ({ ...p, coins: p.coins + rewardCoins }));
+      trackEvent('ad_reward_claimed', {
+        reward_type: 'coins',
+        reward_amount: rewardCoins,
+        platform: getNativePlatform(),
+      });
+      showToast(`+${rewardCoins} Coins Collected!`);
+    };
+
+    if (adsRuntimeActive && appConfig.rewardedAdsEnabled) {
+      trackEvent('ad_impression', {
+        ad_type: 'rewarded',
+        ad_mode: shouldUseTestAdIds ? 'test' : 'live',
+        platform: getNativePlatform(),
+      });
+      if (isNativeApp()) {
+        void showNativeRewardedAd(
+          serverAdConfig.units.rewarded,
+          shouldUseTestAdIds
+        ).then(({ shown, rewarded }) => {
+          if (shown) {
+            if (rewarded) grantCoins();
+          } else {
+            setActiveTestAd({
+              type: 'rewarded',
+              rewardType: 'coins',
+              rewardLabel: `+${rewardCoins} Coins`,
+              onRewardEarned: grantCoins,
+            });
+          }
+        });
+        return;
+      }
+
+      setActiveTestAd({
+        type: 'rewarded',
+        rewardType: 'coins',
+        rewardLabel: `+${rewardCoins} Coins`,
+        onRewardEarned: grantCoins,
+      });
+    } else {
+      grantCoins();
+    }
+  }, [
+    adsRuntimeActive,
+    appConfig.rewardedAdsEnabled,
+    appConfig.rewardedCoinsAmount,
+    serverAdConfig.units.rewarded,
+    shouldUseTestAdIds,
+    showToast,
+  ]);
+
+  const triggerLivesRewardAd = useCallback(() => {
+    soundEngine.playClick();
+    const grantLives = () => {
+      soundEngine.playCoin();
+      triggerNativeHaptic('success', progressRef.current.vibrationEnabled);
+      setHearts(MAX_HEARTS);
+      setModal(null);
+      trackEvent('ad_reward_claimed', {
+        reward_type: 'lives',
+        reward_amount: MAX_HEARTS,
+        platform: getNativePlatform(),
+      });
+      showToast('Lives Refilled! Keep going!');
+    };
+
+    if (adsRuntimeActive && appConfig.rewardedAdsEnabled) {
+      trackEvent('ad_impression', {
+        ad_type: 'rewarded',
+        ad_mode: shouldUseTestAdIds ? 'test' : 'live',
+        platform: getNativePlatform(),
+      });
+      if (isNativeApp()) {
+        void showNativeRewardedAd(
+          serverAdConfig.units.rewarded,
+          shouldUseTestAdIds
+        ).then(({ shown, rewarded }) => {
+          if (shown) {
+            if (rewarded) grantLives();
+          } else {
+            setActiveTestAd({
+              type: 'rewarded',
+              rewardType: 'lives',
+              rewardLabel: 'Full Lives Refill',
+              onRewardEarned: grantLives,
+            });
+          }
+        });
+        return;
+      }
+
+      setActiveTestAd({
+        type: 'rewarded',
+        rewardType: 'lives',
+        rewardLabel: 'Full Lives Refill',
+        onRewardEarned: grantLives,
+      });
+    } else {
+      grantLives();
+    }
+  }, [
+    adsRuntimeActive,
+    appConfig.rewardedAdsEnabled,
+    serverAdConfig.units.rewarded,
+    shouldUseTestAdIds,
+    showToast,
+  ]);
+
   const handleArrowTap = useCallback((arrowId: number) => {
-    if (gameStateRef.current !== 'PLAYING') return;
+    if (
+      screenRef.current !== 'PLAYING' ||
+      modalRef.current !== null ||
+      activeTestAdRef.current !== null
+    ) {
+      return;
+    }
     const engine = engineRef.current;
     if (!engine || engine.isArrowRecoiling(arrowId)) return;
 
@@ -173,11 +643,10 @@ export default function App() {
     );
 
     if (!blocker) {
-      // Clear path! Escape smoothly
-      soundEngine.playEscape();
+      soundEngine.playEscape(gameModeRef.current === 'bird_escape');
+      triggerNativeHaptic('light', progressRef.current.vibrationEnabled);
       const remaining = currentArrows.filter((a) => a.id !== arrowId);
       setActiveArrows(remaining);
-      setMovesCount((m) => m + 1);
       setUndoStack((prev) => [...prev, { arrow }]);
       setHint((prev) => (prev && prev.arrowId === arrowId ? null : prev));
 
@@ -185,24 +654,60 @@ export default function App() {
       engine.triggerEscapeAnimation(arrow);
 
       if (remaining.length === 0) {
-        // Record level completion
         const finalHearts = heartsRef.current;
         const earnedStars = Math.max(1, Math.min(3, finalHearts));
+        const cfg = appConfigRef.current;
+        const baseCoins = currentLevel.isDaily
+          ? cfg.dailyChallengeCoins
+          : cfg.levelWinCoins;
+
         clearVictoryTimer();
         victoryTimerRef.current = window.setTimeout(() => {
           soundEngine.playVictory();
+          triggerNativeHaptic('success', progressRef.current.vibrationEnabled);
+          trackEvent('level_complete', {
+            level_number: currentLevel.levelNumber,
+            stars: earnedStars,
+            coins_earned: baseCoins,
+            mode: gameModeRef.current,
+          });
+          clearsSinceAdRef.current += 1;
           setProgress((prev) => {
-            if (currentLevel.isEndless) {
-              return { ...prev, endlessSolved: prev.endlessSolved + 1 };
+            const nextChestRaw = prev.chestProgress + 1;
+            const chestHit = nextChestRaw >= 5;
+            const bonus = chestHit ? cfg.chestBonusCoins : 0;
+            setLastVictoryCoins(baseCoins + bonus);
+            setLastChestBonus(chestHit);
+
+            const baseUpdate: SavedProgress = {
+              ...prev,
+              coins: prev.coins + baseCoins + bonus,
+              chestProgress: chestHit ? 0 : nextChestRaw,
+            };
+
+            if (currentLevel.isDaily) {
+              return {
+                ...baseUpdate,
+                lastDailyChallengeDate: getTodayKey(),
+              };
             }
+            if (currentLevel.isEndless) {
+              return {
+                ...baseUpdate,
+                endlessSolved: prev.endlessSolved + 1,
+              };
+            }
+
             const existing = prev.levels[currentLevel.levelNumber];
             const bestStars = Math.max(existing?.bestStars ?? 0, earnedStars);
-            const nextUnlocked = Math.min(
-              LEVEL_CONFIGS.length,
-              Math.max(prev.highestUnlocked, currentLevel.levelNumber + 1)
-            );
+            const rawNext = currentLevel.levelNumber + 1;
+            const boundedNext = cfg.infiniteLevelsEnabled
+              ? rawNext
+              : Math.min(24, rawNext);
+            const nextUnlocked = Math.max(prev.highestUnlocked, boundedNext);
+
             return {
-              ...prev,
+              ...baseUpdate,
               highestUnlocked: nextUnlocked,
               levels: {
                 ...prev.levels,
@@ -216,12 +721,12 @@ export default function App() {
               },
             };
           });
-          setGameState('VICTORY');
+          setModal('VICTORY');
         }, 420);
       }
     } else {
-      // Blocked! Trigger tactile lunge + recoil + deduct 1 heart
       soundEngine.playBlocked();
+      triggerNativeHaptic('error', progressRef.current.vibrationEnabled);
       engine.triggerBlockedAnimation(arrow, blocker.cell, blocker.emptySteps);
       const nextHearts = Math.max(0, heartsRef.current - 1);
       setHearts(nextHearts);
@@ -230,14 +735,23 @@ export default function App() {
         clearVictoryTimer();
         victoryTimerRef.current = window.setTimeout(() => {
           soundEngine.playGameOver();
-          setGameState('GAME_OVER');
+          trackEvent('level_fail', {
+            level_number: currentLevel.levelNumber,
+            mode: gameModeRef.current,
+          });
+          setModal('OUT_OF_LIVES');
         }, 360);
       }
     }
   }, []);
 
-  // Initialize isolated 60fps Canvas Engine once
   useEffect(() => {
+    if (screen !== 'PLAYING') {
+      engineRef.current?.destroy();
+      engineRef.current = null;
+      return;
+    }
+
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -246,43 +760,51 @@ export default function App() {
       onZoomChange: (z) => setZoom(z),
     });
     engineRef.current = engine;
-
-    // Seed initial Title Screen live demo board
-    const initialDemo = generateTitleDemoBoard(demoSeedRef.current);
-    setLevel(initialDemo);
-    setActiveArrows(initialDemo.arrows);
-    engine.setLevel(initialDemo, initialDemo.arrows, true);
+    engine.setLevel(levelRef.current, activeArrowsRef.current, true);
+    engine.setVisualOptions({
+      arrowTheme: progress.arrowTheme,
+      gameMode: progress.gameMode,
+      showSightline: progress.showSightline,
+      hint,
+      interactive: modalRef.current === null && activeTestAdRef.current === null,
+    });
 
     return () => {
-      clearVictoryTimer();
       engine.destroy();
       engineRef.current = null;
     };
-  }, [handleArrowTap]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [screen, handleArrowTap]);
 
-  // Sync visual options (Ink, Sightline, Hint, Demo Mode) to Canvas engine
   useEffect(() => {
     engineRef.current?.setVisualOptions({
-      inkMode: progress.inkMode,
+      arrowTheme: progress.arrowTheme,
+      gameMode: progress.gameMode,
       showSightline: progress.showSightline,
       hint,
-      interactive: gameState === 'PLAYING',
-      demoMode: gameState === 'TITLE_MENU',
-      onDemoComplete: spawnFreshTitleDemo,
+      interactive:
+        screen === 'PLAYING' && modal === null && activeTestAd === null,
     });
   }, [
-    progress.inkMode,
+    progress.arrowTheme,
+    progress.gameMode,
     progress.showSightline,
     hint,
-    gameState,
-    spawnFreshTitleDemo,
+    screen,
+    modal,
+    activeTestAd,
   ]);
 
-  // Actions
   const handleHint = useCallback(() => {
-    if (gameState !== 'PLAYING' || activeArrows.length === 0) return;
+    if (
+      screen !== 'PLAYING' ||
+      modal !== null ||
+      activeTestAd !== null ||
+      activeArrows.length === 0
+    ) {
+      return;
+    }
 
-    // If Tier 1 hint is active on an existing arrow, escalate to Tier 2 (full clear corridor)
     if (
       hint &&
       hint.tier === 1 &&
@@ -297,11 +819,17 @@ export default function App() {
     if (!best) return;
     soundEngine.playHint();
     setHint({ arrowId: best.id, tier: 1 });
-    setHintsUsed((h) => h + 1);
-  }, [gameState, activeArrows, hint, level.width, level.height]);
+  }, [screen, modal, activeTestAd, activeArrows, hint, level.width, level.height]);
 
   const handleUndo = useCallback(() => {
-    if (gameState !== 'PLAYING' || undoStack.length === 0) return;
+    if (
+      screen !== 'PLAYING' ||
+      modal !== null ||
+      activeTestAd !== null ||
+      undoStack.length === 0
+    ) {
+      return;
+    }
     soundEngine.playUndo();
     const last = undoStack[undoStack.length - 1];
     const nextStack = undoStack.slice(0, -1);
@@ -310,83 +838,131 @@ export default function App() {
     setActiveArrows(restored);
     setHint(null);
     engineRef.current?.syncActiveArrows(restored);
-  }, [gameState, undoStack, activeArrows]);
+  }, [screen, modal, activeTestAd, undoStack, activeArrows]);
 
   const handleRestart = useCallback(() => {
     soundEngine.playClick();
-    if (level.isEndless) {
-      loadBoard(
-        {
-          ...level,
-          arrows: level.arrows.map((a) => ({
-            ...a,
-            cells: a.cells.map((c) => ({ ...c })),
-            dir: { ...a.dir },
-          })),
-        },
-        'PLAYING'
-      );
+    if (level.isDaily) {
+      launchBoard(generateDailyChallengeLevel(getTodayKey()));
+    } else if (level.isEndless) {
+      launchBoard({
+        ...level,
+        arrows: level.arrows.map((a) => ({
+          ...a,
+          cells: a.cells.map((c) => ({ ...c })),
+          dir: { ...a.dir },
+        })),
+      });
     } else {
-      const fresh = getCampaignLevel(level.levelNumber);
-      loadBoard(fresh, 'PLAYING');
+      launchBoard(getCampaignLevel(level.levelNumber));
     }
-  }, [level, loadBoard]);
+  }, [level, launchBoard]);
+
+  const proceedToNextAfterVictory = useCallback(() => {
+    if (level.isDaily) {
+      setModal(null);
+      setScreen('HOME');
+    } else if (level.isEndless) {
+      startEndlessBoard(level.endlessSize ?? 'medium');
+    } else if (
+      !appConfig.infiniteLevelsEnabled &&
+      level.levelNumber >= 24
+    ) {
+      startEndlessBoard('medium');
+    } else {
+      launchBoard(getCampaignLevel(level.levelNumber + 1));
+    }
+  }, [level, appConfig.infiniteLevelsEnabled, launchBoard, startEndlessBoard]);
 
   const handleNextAfterVictory = useCallback(() => {
-    if (level.isEndless) {
-      startEndlessLevel(level.endlessSize ?? 'medium');
-    } else if (level.levelNumber < LEVEL_CONFIGS.length) {
-      startCampaignLevel(level.levelNumber + 1);
-    } else {
-      startEndlessLevel('large');
+    soundEngine.playClick();
+    if (
+      adsRuntimeActive &&
+      appConfig.interstitialEnabled &&
+      clearsSinceAdRef.current >= appConfig.interstitialEveryNLevels
+    ) {
+      clearsSinceAdRef.current = 0;
+      setModal(null);
+      trackEvent('ad_impression', {
+        ad_type: 'interstitial',
+        ad_mode: shouldUseTestAdIds ? 'test' : 'live',
+        platform: getNativePlatform(),
+      });
+      if (isNativeApp()) {
+        void showNativeInterstitialAd(
+          serverAdConfig.units.interstitial,
+          shouldUseTestAdIds
+        ).then((shown) => {
+          if (shown) {
+            proceedToNextAfterVictory();
+          } else {
+            setActiveTestAd({
+              type: 'interstitial',
+              onComplete: () => proceedToNextAfterVictory(),
+            });
+          }
+        });
+        return;
+      }
+
+      setActiveTestAd({
+        type: 'interstitial',
+        onComplete: () => {
+          proceedToNextAfterVictory();
+        },
+      });
+      return;
     }
-  }, [level, startCampaignLevel, startEndlessLevel]);
+    proceedToNextAfterVictory();
+  }, [
+    adsRuntimeActive,
+    appConfig.interstitialEnabled,
+    appConfig.interstitialEveryNLevels,
+    serverAdConfig.units.interstitial,
+    shouldUseTestAdIds,
+    proceedToNextAfterVictory,
+  ]);
 
-  const handleReturnToTitle = useCallback(() => {
-    soundEngine.playClick();
-    clearVictoryTimer();
-    setHint(null);
-    setGameState('TITLE_MENU');
-    spawnFreshTitleDemo();
-  }, [spawnFreshTitleDemo]);
-
-  const toggleMute = useCallback(() => {
-    setProgress((prev) => ({ ...prev, muted: !prev.muted }));
-  }, []);
-
-  const toggleSightline = useCallback(() => {
-    soundEngine.playClick();
-    setProgress((prev) => ({ ...prev, showSightline: !prev.showSightline }));
-  }, []);
-
-  const toggleInkMode = useCallback(() => {
-    soundEngine.playClick();
-    setProgress((prev) => ({
-      ...prev,
-      inkMode: prev.inkMode === 'swiss' ? 'monochrome' : 'swiss',
-    }));
-  }, []);
-
-  // Keyboard shortcuts across states
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (activeTestAd !== null) return;
+      if (
+        document.activeElement &&
+        ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)
+      ) {
+        return;
+      }
+
       const key = e.key.toLowerCase();
 
-      if (gameState === 'TITLE_MENU') {
-        if (key === 'enter' || key === ' ') {
+      if (modal !== null) {
+        if (key === 'escape') {
           e.preventDefault();
-          startCampaignLevel(
-            Math.min(LEVEL_CONFIGS.length, Math.max(1, progress.highestUnlocked))
-          );
+          if (modal === 'OUT_OF_LIVES') {
+            handleRestart();
+          } else {
+            setModal(null);
+          }
+        } else if (modal === 'VICTORY' && (key === 'enter' || key === ' ')) {
+          e.preventDefault();
+          handleNextAfterVictory();
         }
         return;
       }
 
-      if (gameState === 'PLAYING') {
+      if (screen === 'HOME') {
+        if (key === 'enter' || key === ' ') {
+          e.preventDefault();
+          startCampaignLevel(Math.max(1, progress.highestUnlocked));
+        }
+        return;
+      }
+
+      if (screen === 'PLAYING') {
         if (key === 'escape') {
           e.preventDefault();
-          setGameState('PAUSED');
+          setModal('PAUSED');
         } else if (key === 'h') {
           e.preventDefault();
           handleHint();
@@ -398,11 +974,8 @@ export default function App() {
           handleRestart();
         } else if (key === 'g') {
           e.preventDefault();
-          toggleSightline();
-        } else if (key === 'm') {
-          e.preventDefault();
-          toggleMute();
-        } else if (key === '=' || key === '+') {
+          setProgress((p) => ({ ...p, showSightline: !p.showSightline }));
+        } else if (key === '+' || key === '=') {
           e.preventDefault();
           engineRef.current?.setZoom(zoom + 0.18);
         } else if (key === '-') {
@@ -412,186 +985,539 @@ export default function App() {
           e.preventDefault();
           engineRef.current?.resetCamera();
         }
-        return;
-      }
-
-      if (gameState === 'PAUSED' && key === 'escape') {
+      } else if (key === 'escape') {
         e.preventDefault();
-        setGameState('PLAYING');
-      } else if (gameState === 'LEVEL_SELECT' && key === 'escape') {
-        e.preventDefault();
-        setGameState(returnStateFromLevels);
-      } else if (gameState === 'VICTORY' && (key === 'enter' || key === ' ')) {
-        e.preventDefault();
-        handleNextAfterVictory();
-      } else if (
-        gameState === 'GAME_OVER' &&
-        (key === 'enter' || key === ' ' || key === 'r')
-      ) {
-        e.preventDefault();
-        handleRestart();
+        setScreen('HOME');
       }
     };
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
-    gameState,
+    screen,
+    modal,
+    activeTestAd,
     progress.highestUnlocked,
-    returnStateFromLevels,
     zoom,
     startCampaignLevel,
     handleHint,
     handleUndo,
     handleRestart,
-    toggleSightline,
-    toggleMute,
     handleNextAfterVictory,
   ]);
 
-  return (
-    <main className="relative h-dvh w-screen overflow-hidden bg-[#F3F5F8]">
-      {/* Subtle architectural drafting paper dot grid background */}
-      <div
-        className="pointer-events-none absolute inset-0 opacity-60"
-        style={{
-          backgroundImage:
-            'radial-gradient(#CBD5E1 1px, transparent 1px)',
-          backgroundSize: '24px 24px',
-        }}
-        aria-hidden="true"
-      />
+  const bgClass =
+    progress.bgTheme === 'berry'
+      ? 'sky-bg-berry'
+      : progress.bgTheme === 'lagoon'
+      ? 'sky-bg-lagoon'
+      : progress.bgTheme === 'twilight'
+      ? 'sky-bg-twilight'
+      : 'sky-bg-classic';
 
-      {/* Isolated 60fps Canvas Container — React state updates never recreate the canvas loop */}
-      <div
-        className={`absolute inset-0 ${
-          gameState === 'PLAYING' ? 'pt-16 pb-16 sm:pt-18 sm:pb-18' : ''
-        }`}
-      >
-        <canvas
-          ref={canvasRef}
-          className="block h-full w-full"
-          aria-label="Arrow Escape puzzle board"
-        />
+  return (
+    <main
+      className={`relative flex h-dvh w-screen flex-col overflow-hidden ${bgClass}`}
+    >
+      <FloatingArrowsBackdrop />
+
+      {toast && (
+        <div className="pointer-events-none fixed left-1/2 top-4 z-50 -translate-x-1/2">
+          <div className="animate-pop-in rounded-full border-2 border-white bg-[#4A1C88] px-5 py-2 font-display text-sm font-bold text-white shadow-lg">
+            {toast}
+          </div>
+        </div>
+      )}
+
+      <div className="relative flex min-h-0 flex-1 flex-col">
+        {/* Maintenance Mode Gate for non-admin players */}
+        {appConfig.maintenanceMode && !isAdmin && screen !== 'ADMIN' ? (
+          <div className="relative z-20 flex flex-1 flex-col items-center justify-center p-6 text-center">
+            <div className="card-glossy flex w-full max-w-sm flex-col items-center rounded-[34px] px-6 py-8">
+              <div className="mb-3 flex h-16 w-16 items-center justify-center rounded-full bg-amber-100 text-amber-600 shadow-inner">
+                <Wrench className="h-8 w-8" />
+              </div>
+              <h1 className="font-display text-2xl font-extrabold text-[#3B1872]">
+                Under Maintenance
+              </h1>
+              <p className="mt-2 text-sm font-semibold text-slate-600">
+                {appConfig.maintenanceMessage ||
+                  'We are updating the game right now. Please check back soon!'}
+              </p>
+              <button
+                type="button"
+                onClick={() => setScreen('ADMIN')}
+                className="mt-5 inline-flex items-center gap-1.5 rounded-full bg-[#0F172A] px-4 py-2 font-display text-xs font-bold text-[#38BDF8] hover:brightness-110"
+              >
+                <Shield className="h-3.5 w-3.5" />
+                Admin Sign In
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            {/* 1. HOME SCREEN */}
+            {screen === 'HOME' && (
+              <HomeScreen
+                user={user}
+                isAdmin={isAdmin}
+                progress={progress}
+                appConfig={appConfig}
+                canClaimDaily={canClaimDaily}
+                dailyChallengePending={dailyChallengePending}
+                onPlayCurrent={() =>
+                  startCampaignLevel(Math.max(1, progress.highestUnlocked))
+                }
+                onOpenJourney={() => {
+                  soundEngine.playClick();
+                  setScreen('JOURNEY');
+                }}
+                onOpenLeaderboard={() => {
+                  soundEngine.playClick();
+                  setLeaderboardReturnScreen('HOME');
+                  setScreen('LEADERBOARD');
+                }}
+                onStartDailyChallenge={startDailyChallenge}
+                onOpenModeSelect={() => {
+                  soundEngine.playClick();
+                  setScreen('MODE_SELECT');
+                }}
+                onOpenDailyReward={() => {
+                  soundEngine.playClick();
+                  setModal('DAILY_REWARD');
+                }}
+                onOpenThemes={() => {
+                  soundEngine.playClick();
+                  setThemesReturnScreen('HOME');
+                  setScreen('THEMES');
+                }}
+                onOpenProfile={() => {
+                  soundEngine.playClick();
+                  setScreen('PROFILE');
+                }}
+                onOpenAdmin={() => {
+                  soundEngine.playClick();
+                  setScreen('ADMIN');
+                }}
+                onOpenLegal={() => {
+                  soundEngine.playClick();
+                  setModal('LEGAL');
+                }}
+                onSignIn={handleGoogleSignIn}
+                onOpenSettings={() => {
+                  soundEngine.playClick();
+                  setModal('SETTINGS');
+                }}
+                onOpenRewards={() => {
+                  soundEngine.playClick();
+                  setModal('REWARDS');
+                }}
+              />
+            )}
+
+        {/* 2. INFINITE JOURNEY MAP */}
+        {screen === 'JOURNEY' && (
+          <JourneyScreen
+            progress={progress}
+            onSelectLevel={(num) => startCampaignLevel(num)}
+            onOpenLeaderboard={() => {
+              soundEngine.playClick();
+              setLeaderboardReturnScreen('JOURNEY');
+              setScreen('LEADERBOARD');
+            }}
+            onBack={() => {
+              soundEngine.playClick();
+              setScreen('HOME');
+            }}
+          />
+        )}
+
+        {/* 3. GLOBAL LEADERBOARD */}
+        {screen === 'LEADERBOARD' && (
+          <LeaderboardScreen
+            user={user}
+            authLoading={authLoading}
+            progress={progress}
+            onSignIn={handleGoogleSignIn}
+            onBack={() => {
+              soundEngine.playClick();
+              setScreen(leaderboardReturnScreen);
+            }}
+          />
+        )}
+
+        {/* 4. SELECT MODE (Arrow Out & Bird Escape) */}
+        {screen === 'MODE_SELECT' && (
+          <ModeSelectScreen
+            coins={progress.coins}
+            currentMode={progress.gameMode}
+            onSelectMode={(mode: GameMode) => {
+              soundEngine.playClick();
+              setProgress((p) => ({ ...p, gameMode: mode }));
+              const lvl = Math.max(1, progress.highestUnlocked);
+              launchBoard(getCampaignLevel(lvl));
+              showToast(
+                mode === 'bird_escape'
+                  ? 'Bird Escape Mode Activated!'
+                  : 'Arrow Out Mode Activated!'
+              );
+            }}
+            onBack={() => {
+              soundEngine.playClick();
+              setScreen('HOME');
+            }}
+            onOpenRewards={() => {
+              soundEngine.playClick();
+              setModal('REWARDS');
+            }}
+            onOpenSettings={() => {
+              soundEngine.playClick();
+              setModal('SETTINGS');
+            }}
+          />
+        )}
+
+        {/* 5. THEMES / ARROW STYLE */}
+        {screen === 'THEMES' && (
+          <ThemesScreen
+            progress={progress}
+            onApply={(updates: {
+              mascotSkin: MascotSkinId;
+              arrowTheme: ArrowThemeId;
+              bgTheme: BgThemeId;
+            }) => {
+              soundEngine.playCoin();
+              setProgress((p) => ({ ...p, ...updates }));
+              showToast('Theme Applied!');
+              setScreen(themesReturnScreen);
+            }}
+            onUnlockSkin={(skin, cost) => {
+              soundEngine.playCoin();
+              setProgress((p) => ({
+                ...p,
+                coins: Math.max(0, p.coins - cost),
+                unlockedSkins: [...p.unlockedSkins, skin],
+              }));
+              showToast('Golden Mascot Unlocked!');
+            }}
+            onBack={() => {
+              soundEngine.playClick();
+              setScreen(themesReturnScreen);
+            }}
+            onOpenRewards={() => {
+              soundEngine.playClick();
+              setModal('REWARDS');
+            }}
+          />
+        )}
+
+        {/* 6. MY PROFILE + GOOGLE AUTH */}
+        {screen === 'PROFILE' && (
+          <ProfileScreen
+            user={user}
+            progress={progress}
+            onSaveProfile={(playerName: string, avatarId: AvatarId) => {
+              soundEngine.playCoin();
+              setProgress((p) => ({ ...p, playerName, avatarId }));
+              showToast('Profile Saved!');
+              setScreen('HOME');
+            }}
+            onSignIn={handleGoogleSignIn}
+            onSignOut={handleSignOut}
+            onBack={() => {
+              soundEngine.playClick();
+              setScreen('HOME');
+            }}
+            onOpenRewards={() => {
+              soundEngine.playClick();
+              setModal('REWARDS');
+            }}
+          />
+        )}
+
+        {/* 7. ACTIVE GAMEPLAY CANVAS + HUD */}
+        {screen === 'PLAYING' && (
+          <>
+            <div className="absolute inset-0 z-10 pb-18 pt-18 sm:pb-20 sm:pt-20">
+              <canvas
+                ref={canvasRef}
+                className="block h-full w-full"
+                aria-label="Arrow Escape puzzle board"
+              />
+            </div>
+
+            <GameHUD
+              level={level}
+              gameMode={progress.gameMode}
+              remainingCount={activeArrows.length}
+              totalCount={level.arrows.length}
+              hearts={hearts}
+              maxHearts={MAX_HEARTS}
+              coins={progress.coins}
+              canUndo={undoStack.length > 0}
+              hint={hint}
+              showSightline={progress.showSightline}
+              zoom={zoom}
+              onBack={() => {
+                soundEngine.playClick();
+                clearVictoryTimer();
+                setModal(null);
+                setScreen('JOURNEY');
+              }}
+              onPause={() => {
+                soundEngine.playClick();
+                setModal('PAUSED');
+              }}
+              onOpenRewards={() => {
+                soundEngine.playClick();
+                setModal('REWARDS');
+              }}
+              onHint={handleHint}
+              onUndo={handleUndo}
+              onRestart={handleRestart}
+              onToggleSightline={() => {
+                soundEngine.playClick();
+                setProgress((p) => ({ ...p, showSightline: !p.showSightline }));
+              }}
+              onZoomIn={() => engineRef.current?.setZoom(zoom + 0.18)}
+              onZoomOut={() => engineRef.current?.setZoom(zoom - 0.18)}
+              onResetZoom={() => engineRef.current?.resetCamera()}
+            />
+          </>
+        )}
+            {/* 8. ADMIN PANEL */}
+            {screen === 'ADMIN' && (
+              <AdminPanelScreen
+                user={user}
+                authLoading={authLoading}
+                isAdmin={isAdmin}
+                appConfig={appConfig}
+                serverAdConfig={serverAdConfig}
+                analyticsStatus={analyticsStatus}
+                onConfigSaved={(next) => setAppConfig(next)}
+                onRefreshServerAdConfig={refreshServerAdConfig}
+                onSignIn={handleGoogleSignIn}
+                onOpenLegalPreview={() => setModal('LEGAL')}
+                onBack={() => {
+                  soundEngine.playClick();
+                  setScreen('HOME');
+                }}
+                onToast={showToast}
+              />
+            )}
+          </>
+        )}
       </div>
 
-      {/* Title Screen Shell */}
-      {gameState === 'TITLE_MENU' && (
-        <TitleScreen
-          progress={progress}
-          onStartPrimary={() =>
-            startCampaignLevel(
-              Math.min(
-                LEVEL_CONFIGS.length,
-                Math.max(1, progress.highestUnlocked)
-              )
-            )
-          }
-          onOpenLevels={() => {
-            soundEngine.playClick();
-            setReturnStateFromLevels('TITLE_MENU');
-            setGameState('LEVEL_SELECT');
-          }}
-          onStartEndless={(size) => startEndlessLevel(size)}
-          onToggleMute={toggleMute}
-        />
-      )}
+      {/* Bottom Banner Ad on web menu screens (native Capacitor renders real AdMob banner) */}
+      {!isNativeApp() &&
+        adsRuntimeActive &&
+        appConfig.bannerAdsEnabled &&
+        screen !== 'PLAYING' &&
+        screen !== 'ADMIN' && (
+          <TestBannerAd
+            serverAdConfig={serverAdConfig}
+            forceTestMode={appConfig.forceTestAds}
+            rewardCoinsAmount={appConfig.rewardedCoinsAmount}
+            onClickWatchAd={
+              appConfig.rewardedAdsEnabled ? triggerCoinRewardAd : undefined
+            }
+          />
+        )}
 
-      {/* Active Gameplay Low-Occlusion HUD */}
-      {(gameState === 'PLAYING' ||
-        gameState === 'PAUSED' ||
-        gameState === 'VICTORY' ||
-        gameState === 'GAME_OVER') && (
-        <GameHUD
-          level={level}
-          remainingCount={activeArrows.length}
-          totalCount={level.arrows.length}
-          hearts={hearts}
-          maxHearts={MAX_HEARTS}
-          canUndo={undoStack.length > 0}
-          hint={hint}
-          showSightline={progress.showSightline}
-          inkMode={progress.inkMode}
-          muted={progress.muted}
-          zoom={zoom}
-          onHint={handleHint}
-          onUndo={handleUndo}
-          onRestart={handleRestart}
-          onToggleSightline={toggleSightline}
-          onToggleInkMode={toggleInkMode}
-          onToggleMute={toggleMute}
-          onPause={() => {
-            soundEngine.playClick();
-            setGameState('PAUSED');
+      {/* MODALS */}
+      {modal === 'DAILY_REWARD' && (
+        <DailyRewardModal
+          currentDay={progress.dailyRewardDay}
+          canClaim={canClaimDaily}
+          onClaim={(amount) => {
+            soundEngine.playCoin();
+            trackEvent('daily_reward_claimed', {
+              day: progress.dailyRewardDay,
+              coins: amount,
+            });
+            setProgress((p) => ({
+              ...p,
+              coins: p.coins + amount,
+              dailyRewardDay: p.dailyRewardDay >= 7 ? 1 : p.dailyRewardDay + 1,
+              lastDailyClaimDate: getTodayKey(),
+            }));
+            showToast(`+${amount} Coins Claimed!`);
+            setModal(null);
           }}
-          onZoomIn={() => engineRef.current?.setZoom(zoom + 0.18)}
-          onZoomOut={() => engineRef.current?.setZoom(zoom - 0.18)}
-          onResetZoom={() => engineRef.current?.resetCamera()}
-        />
-      )}
-
-      {/* Modals */}
-      {gameState === 'PAUSED' && (
-        <PauseModal
-          level={level}
-          onResume={() => {
-            soundEngine.playClick();
-            setGameState('PLAYING');
-          }}
-          onRestart={handleRestart}
-          onOpenLevels={() => {
-            soundEngine.playClick();
-            setReturnStateFromLevels('PLAYING');
-            setGameState('LEVEL_SELECT');
-          }}
-          onReturnTitle={handleReturnToTitle}
-        />
-      )}
-
-      {gameState === 'VICTORY' && (
-        <VictoryModal
-          level={level}
-          heartsRemaining={hearts}
-          movesCount={movesCount}
-          hintsUsed={hintsUsed}
-          hasNextLevel={!level.isEndless && level.levelNumber < LEVEL_CONFIGS.length}
-          onNextLevel={handleNextAfterVictory}
-          onReplay={handleRestart}
-          onOpenLevels={() => {
-            soundEngine.playClick();
-            setReturnStateFromLevels('PLAYING');
-            setGameState('LEVEL_SELECT');
-          }}
-        />
-      )}
-
-      {gameState === 'GAME_OVER' && (
-        <GameOverModal
-          level={level}
-          remainingCount={activeArrows.length}
-          onRetry={handleRestart}
-          onOpenLevels={() => {
-            soundEngine.playClick();
-            setReturnStateFromLevels('PLAYING');
-            setGameState('LEVEL_SELECT');
-          }}
-        />
-      )}
-
-      {gameState === 'LEVEL_SELECT' && (
-        <LevelSelectModal
-          progress={progress}
-          currentLevelNumber={
-            returnStateFromLevels === 'PLAYING' && !level.isEndless
-              ? level.levelNumber
-              : null
-          }
-          onSelectLevel={(num) => startCampaignLevel(num)}
-          onSelectEndless={(size) => startEndlessLevel(size)}
           onClose={() => {
             soundEngine.playClick();
-            setGameState(returnStateFromLevels);
+            setModal(null);
           }}
+        />
+      )}
+
+      {modal === 'VICTORY' && (
+        <VictoryModal
+          level={level}
+          mascotSkin={progress.mascotSkin}
+          heartsRemaining={hearts}
+          coinsEarned={lastVictoryCoins}
+          chestProgress={progress.chestProgress}
+          chestBonusAwarded={lastChestBonus}
+          hasNextLevel={
+            !level.isEndless &&
+            !level.isDaily &&
+            (appConfig.infiniteLevelsEnabled || level.levelNumber < 24)
+          }
+          onNextLevel={handleNextAfterVictory}
+          onReplay={handleRestart}
+        />
+      )}
+
+      {modal === 'OUT_OF_LIVES' && (
+        <OutOfLivesModal
+          coins={progress.coins}
+          refillCost={appConfig.lifeRefillCost}
+          rewardedAdsEnabled={appConfig.rewardedAdsEnabled}
+          onRefillFree={triggerLivesRewardAd}
+          onRefillWithCoins={() => {
+            soundEngine.playCoin();
+            setProgress((p) => ({
+              ...p,
+              coins: Math.max(0, p.coins - appConfig.lifeRefillCost),
+            }));
+            setHearts(MAX_HEARTS);
+            setModal(null);
+            showToast('Full Hearts Restored!');
+          }}
+          onRetryFresh={handleRestart}
+        />
+      )}
+
+      {modal === 'PAUSED' && (
+        <PausedModal
+          soundEnabled={progress.soundEnabled}
+          musicEnabled={progress.musicEnabled}
+          onResume={() => {
+            soundEngine.playClick();
+            setModal(null);
+          }}
+          onRestart={handleRestart}
+          onHome={() => {
+            soundEngine.playClick();
+            clearVictoryTimer();
+            setModal(null);
+            setScreen('HOME');
+          }}
+          onToggleSound={() =>
+            setProgress((p) => ({ ...p, soundEnabled: !p.soundEnabled }))
+          }
+          onToggleMusic={() => {
+            soundEngine.unlockAudio();
+            setProgress((p) => ({ ...p, musicEnabled: !p.musicEnabled }));
+          }}
+        />
+      )}
+
+      {modal === 'SETTINGS' && (
+        <SettingsModal
+          progress={progress}
+          appConfig={appConfig}
+          isAdmin={isAdmin}
+          onToggleSound={() =>
+            setProgress((p) => ({ ...p, soundEnabled: !p.soundEnabled }))
+          }
+          onToggleMusic={() => {
+            soundEngine.unlockAudio();
+            setProgress((p) => ({ ...p, musicEnabled: !p.musicEnabled }));
+          }}
+          onToggleVibration={() =>
+            setProgress((p) => ({
+              ...p,
+              vibrationEnabled: !p.vibrationEnabled,
+            }))
+          }
+          onToggleTestAds={() => {
+            soundEngine.playClick();
+            setProgress((p) => ({ ...p, testAdsEnabled: !p.testAdsEnabled }));
+          }}
+          onOpenThemes={() => {
+            soundEngine.playClick();
+            setModal(null);
+            setThemesReturnScreen(screen);
+            setScreen('THEMES');
+          }}
+          onOpenRateUs={() => {
+            soundEngine.playClick();
+            setModal('RATE_US');
+          }}
+          onOpenLegal={() => {
+            soundEngine.playClick();
+            setModal('LEGAL');
+          }}
+          onOpenAdmin={() => {
+            soundEngine.playClick();
+            setModal(null);
+            setScreen('ADMIN');
+          }}
+          onClose={() => {
+            soundEngine.playClick();
+            setModal(null);
+          }}
+        />
+      )}
+
+      {modal === 'REWARDS' && (
+        <RewardsModal
+          mascotSkin={progress.mascotSkin}
+          rewardCoinsAmount={appConfig.rewardedCoinsAmount}
+          adsActive={adsRuntimeActive && appConfig.rewardedAdsEnabled}
+          onWatchRewardAd={triggerCoinRewardAd}
+          onClose={() => {
+            soundEngine.playClick();
+            setModal(null);
+          }}
+        />
+      )}
+
+      {modal === 'RATE_US' && (
+        <RateUsModal
+          mascotSkin={progress.mascotSkin}
+          onSubmitRating={(stars) => {
+            soundEngine.playCoin();
+            const bonus = progress.hasRated ? 0 : 100;
+            setProgress((p) => ({
+              ...p,
+              hasRated: true,
+              coins: p.coins + bonus,
+            }));
+            showToast(
+              bonus > 0
+                ? `Thanks for ${stars}★! +100 Bonus Coins!`
+                : `Thanks for rating ${stars}★!`
+            );
+            setModal(null);
+          }}
+          onClose={() => {
+            soundEngine.playClick();
+            setModal(null);
+          }}
+        />
+      )}
+
+      {modal === 'LEGAL' && (
+        <LegalModal
+          appConfig={appConfig}
+          onClose={() => {
+            soundEngine.playClick();
+            setModal(null);
+          }}
+        />
+      )}
+
+      {/* Full-Screen Interactive Live / Test Ad Player */}
+      {activeTestAd && (
+        <TestAdOverlay
+          ad={activeTestAd}
+          serverAdConfig={serverAdConfig}
+          forceTestMode={appConfig.forceTestAds}
+          onClose={() => setActiveTestAd(null)}
         />
       )}
     </main>

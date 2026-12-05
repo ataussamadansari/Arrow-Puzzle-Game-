@@ -1,0 +1,320 @@
+{
+  "entities": {
+    "UserProgress": {
+      "title": "UserProgress",
+      "description": "Private cloud-synced puzzle progression, coins, stars, and cosmetic settings for an authenticated player.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Owner Firebase Authentication UID."
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20,
+          "description": "Player display nickname."
+        },
+        "avatarId": {
+          "type": "string",
+          "enum": [
+            "girl_teal",
+            "boy_headphones",
+            "black_cat",
+            "boy_purple",
+            "cute_robot",
+            "happy_fox",
+            "snow_owl",
+            "astronaut"
+          ]
+        },
+        "mascotSkin": {
+          "type": "string",
+          "enum": [
+            "cyan",
+            "cool_lime",
+            "star_purple",
+            "rainbow",
+            "heart_pink",
+            "golden"
+          ]
+        },
+        "unlockedSkins": {
+          "type": "array",
+          "description": "Bounded allowlist of unlocked mascot skins (1 to 6 items)."
+        },
+        "arrowTheme": {
+          "type": "string",
+          "enum": ["behance", "candy", "sunset", "lagoon", "ink"]
+        },
+        "bgTheme": {
+          "type": "string",
+          "enum": ["classic", "berry", "lagoon", "twilight"]
+        },
+        "gameMode": {
+          "type": "string",
+          "enum": ["arrow_out", "bird_escape"]
+        },
+        "highestUnlocked": {
+          "type": "integer",
+          "description": "Current unlocked infinite journey level number (>= 1)."
+        },
+        "totalStars": {
+          "type": "integer",
+          "description": "Sum of best stars earned across all completed levels."
+        },
+        "levelsCompleted": {
+          "type": "integer",
+          "description": "Total number of campaign levels completed."
+        },
+        "coins": {
+          "type": "integer",
+          "description": "Player coin balance."
+        },
+        "chestProgress": {
+          "type": "integer",
+          "description": "Progress towards next 5-level treasure chest (0..5)."
+        },
+        "dailyRewardDay": {
+          "type": "integer",
+          "description": "Current 7-day reward cycle day (1..7)."
+        },
+        "lastDailyClaimDate": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "YYYY-MM-DD of last daily reward claim or empty string."
+        },
+        "lastDailyChallengeDate": {
+          "type": "string",
+          "maxLength": 16,
+          "description": "YYYY-MM-DD of last completed daily challenge or empty string."
+        },
+        "endlessSolved": {
+          "type": "integer",
+          "description": "Total endless puzzles cleared."
+        },
+        "hasRated": {
+          "type": "boolean"
+        },
+        "levelStars": {
+          "type": "object",
+          "description": "Map of level number string to best stars (1..3)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "playerName",
+        "avatarId",
+        "mascotSkin",
+        "unlockedSkins",
+        "arrowTheme",
+        "bgTheme",
+        "gameMode",
+        "highestUnlocked",
+        "totalStars",
+        "levelsCompleted",
+        "coins",
+        "chestProgress",
+        "dailyRewardDay",
+        "lastDailyClaimDate",
+        "lastDailyChallengeDate",
+        "endlessSolved",
+        "hasRated",
+        "levelStars",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public, PII-free player score summary for the global Arrow Escape leaderboard.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "playerName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "avatarId": {
+          "type": "string",
+          "enum": [
+            "girl_teal",
+            "boy_headphones",
+            "black_cat",
+            "boy_purple",
+            "cute_robot",
+            "happy_fox",
+            "snow_owl",
+            "astronaut"
+          ]
+        },
+        "highestLevel": {
+          "type": "integer"
+        },
+        "totalStars": {
+          "type": "integer"
+        },
+        "levelsCompleted": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "playerName",
+        "avatarId",
+        "highestLevel",
+        "totalStars",
+        "levelsCompleted",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppConfig": {
+      "title": "AppConfig",
+      "description": "Global admin-managed module toggles, ad delivery flags, reward economy settings, announcements, and legal policies.",
+      "type": "object",
+      "properties": {
+        "dailyChallengeEnabled": { "type": "boolean" },
+        "dailyRewardsEnabled": { "type": "boolean" },
+        "leaderboardEnabled": { "type": "boolean" },
+        "themesShopEnabled": { "type": "boolean" },
+        "birdModeEnabled": { "type": "boolean" },
+        "rateUsEnabled": { "type": "boolean" },
+        "infiniteLevelsEnabled": { "type": "boolean" },
+        "maintenanceMode": { "type": "boolean" },
+        "maintenanceMessage": { "type": "string", "maxLength": 300 },
+        "announcementBanner": { "type": "string", "maxLength": 240 },
+        "adsEnabled": { "type": "boolean" },
+        "forceTestAds": { "type": "boolean" },
+        "bannerAdsEnabled": { "type": "boolean" },
+        "interstitialEnabled": { "type": "boolean" },
+        "interstitialEveryNLevels": { "type": "integer" },
+        "rewardedAdsEnabled": { "type": "boolean" },
+        "rewardedCoinsAmount": { "type": "integer" },
+        "levelWinCoins": { "type": "integer" },
+        "dailyChallengeCoins": { "type": "integer" },
+        "chestBonusCoins": { "type": "integer" },
+        "lifeRefillCost": { "type": "integer" },
+        "privacyPolicyTitle": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "privacyPolicyContent": { "type": "string", "minLength": 1, "maxLength": 10000 },
+        "termsTitle": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "termsContent": { "type": "string", "minLength": 1, "maxLength": 10000 },
+        "supportEmail": { "type": "string", "maxLength": 120 },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dailyChallengeEnabled",
+        "dailyRewardsEnabled",
+        "leaderboardEnabled",
+        "themesShopEnabled",
+        "birdModeEnabled",
+        "rateUsEnabled",
+        "infiniteLevelsEnabled",
+        "maintenanceMode",
+        "maintenanceMessage",
+        "announcementBanner",
+        "adsEnabled",
+        "forceTestAds",
+        "bannerAdsEnabled",
+        "interstitialEnabled",
+        "interstitialEveryNLevels",
+        "rewardedAdsEnabled",
+        "rewardedCoinsAmount",
+        "levelWinCoins",
+        "dailyChallengeCoins",
+        "chestBonusCoins",
+        "lifeRefillCost",
+        "privacyPolicyTitle",
+        "privacyPolicyContent",
+        "termsTitle",
+        "termsContent",
+        "supportEmail",
+        "updatedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AdminRole": {
+      "title": "AdminRole",
+      "description": "Trusted Firestore admin registry granting Admin Panel privileges to explicit Firebase UIDs.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "grantedBy": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "label", "grantedBy", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProgress"
+      },
+      "description": "Private player cloud save document, readable and writable by its authenticated owner and moderated by verified admins."
+    },
+    "/leaderboard/{userId}": {
+      "schema": {
+        "$ref": "#/entities/LeaderboardEntry"
+      },
+      "description": "Public PII-free leaderboard entry synced from each player's progress, readable by signed-in users, writable by the owner, and moderated by admins."
+    },
+    "/config/{configId}": {
+      "schema": {
+        "$ref": "#/entities/AppConfig"
+      },
+      "description": "Singleton public app configuration document at /config/app managing modules, ad flags, economy, announcements, and legal policies; writable only by verified admins."
+    },
+    "/admins/{userId}": {
+      "schema": {
+        "$ref": "#/entities/AdminRole"
+      },
+      "description": "Admin role assignment registry writable only by verified admins."
+    }
+  }
+}

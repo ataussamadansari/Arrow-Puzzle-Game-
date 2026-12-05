@@ -1,0 +1,904 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ChevronRight,
+  Clock,
+  Film,
+  Home,
+  Mail,
+  Music,
+  Palette,
+  Play,
+  RotateCcw,
+  Shield,
+  ShieldCheck,
+  Smartphone,
+  Star,
+  Volume2,
+  X,
+} from 'lucide-react';
+import { AppConfig, LevelData, MascotSkinId, SavedProgress } from '../game/types';
+import {
+  CandyToggle,
+  CloseCircleButton,
+  PinkRibbon,
+} from './Chrome';
+import {
+  ArrowMascot,
+  CoinStackArt,
+  GlossyHeart,
+  GlossyStar,
+  GoldCoin,
+  TreasureChestArt,
+} from './GameArt';
+
+/* -------------------------------------------------------------------------- */
+/* 1. Daily Reward Modal (Screenshot 1)                                       */
+/* -------------------------------------------------------------------------- */
+
+interface DailyRewardModalProps {
+  currentDay: number; // 1..7
+  canClaim: boolean;
+  onClaim: (amount: number) => void;
+  onClose: () => void;
+}
+
+const DAILY_REWARDS = [
+  { day: 1, amount: 100, stacks: 1 },
+  { day: 2, amount: 100, stacks: 2 },
+  { day: 3, amount: 100, stacks: 3 },
+  { day: 4, amount: 100, stacks: 2 },
+  { day: 5, amount: 100, stacks: 3 },
+  { day: 6, amount: 100, stacks: 4 },
+];
+
+export const DailyRewardModal: React.FC<DailyRewardModalProps> = ({
+  currentDay,
+  canClaim,
+  onClaim,
+  onClose,
+}) => {
+  const claimAmount = currentDay === 7 ? 1000 : 100;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#004E9A]/45 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Daily Reward"
+    >
+      <div className="animate-pop-in relative w-full max-w-sm pt-5">
+        <div className="absolute left-1/2 top-0 z-20 -translate-x-1/2">
+          <PinkRibbon title="Daily Reward" withStars compact />
+        </div>
+        <div className="absolute -right-2 top-3 z-30">
+          <CloseCircleButton onClick={onClose} />
+        </div>
+
+        <div className="card-glossy rounded-[32px] px-4 pb-5 pt-11">
+          {/* Days 1..6 Grid */}
+          <div className="grid grid-cols-3 gap-2.5">
+            {DAILY_REWARDS.map((item) => {
+              const isToday = item.day === currentDay;
+              const isPast = item.day < currentDay;
+              return (
+                <div
+                  key={item.day}
+                  className={`flex flex-col items-center justify-between rounded-2xl border-2 px-2 py-2.5 text-center ${
+                    isToday
+                      ? 'border-[#00D68F] bg-gradient-to-b from-[#E6FFF6] to-[#B7FDE3] shadow-[0_0_16px_rgba(0,214,143,0.3)]'
+                      : isPast
+                      ? 'border-[#E6DAE4] bg-[#F7EFF4] opacity-60'
+                      : 'border-[#F2E3EC] bg-gradient-to-b from-[#FFF9FC] to-[#FCEFF6]'
+                  }`}
+                >
+                  <span className="font-display text-sm font-bold text-[#3B1872]">
+                    Day {item.day}
+                  </span>
+                  <div className="my-1 flex h-11 items-center justify-center">
+                    <CoinStackArt count={item.stacks} size={50} />
+                  </div>
+                  <span className="font-display font-mono-num text-base font-extrabold text-[#3B1872]">
+                    {isPast ? '✓' : item.amount}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Day 7 Full-Width Golden Treasure Chest Card */}
+          <div
+            className={`mt-3 flex items-center justify-between rounded-2xl border-[3px] px-4 py-3 ${
+              currentDay === 7
+                ? 'border-[#FF9900] bg-gradient-to-b from-[#FFF673] via-[#FFD800] to-[#FFA800] shadow-md'
+                : 'border-[#FFB800] bg-gradient-to-b from-[#FFF466] via-[#FFD400] to-[#FFA900]'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <TreasureChestArt size={64} />
+              <div>
+                <p className="font-display text-lg font-extrabold text-[#5C2800]">
+                  Day 7
+                </p>
+                <p className="text-xs font-bold text-[#7C3A00]">
+                  Grand Treasure Chest
+                </p>
+              </div>
+            </div>
+            <span className="font-display font-mono-num text-2xl font-extrabold text-[#5C2800]">
+              1,000
+            </span>
+          </div>
+
+          {/* Giant Glossy Gold Claim Button */}
+          <div className="mt-4 flex justify-center">
+            <button
+              type="button"
+              onClick={() => (canClaim ? onClaim(claimAmount) : onClose())}
+              className={`h-13 w-56 rounded-full font-display text-2xl font-extrabold ${
+                canClaim ? 'btn-candy-gold' : 'btn-candy-sky'
+              }`}
+            >
+              {canClaim ? 'Claim' : 'Claimed ✓'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* 2. Victory Modal — "Amazing!" (Screenshot 4)                               */
+/* -------------------------------------------------------------------------- */
+
+interface VictoryModalProps {
+  level: LevelData;
+  mascotSkin: MascotSkinId;
+  heartsRemaining: number;
+  coinsEarned: number;
+  chestProgress: number; // 1..5
+  chestBonusAwarded: boolean;
+  hasNextLevel: boolean;
+  onNextLevel: () => void;
+  onReplay: () => void;
+}
+
+export const VictoryModal: React.FC<VictoryModalProps> = ({
+  level,
+  mascotSkin,
+  heartsRemaining,
+  coinsEarned,
+  chestProgress,
+  chestBonusAwarded,
+  hasNextLevel,
+  onNextLevel,
+  onReplay,
+}) => {
+  const stars = Math.max(1, Math.min(3, heartsRemaining));
+  const shownChest = chestBonusAwarded ? 5 : chestProgress;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#004E9A]/45 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Level Cleared"
+    >
+      <div className="animate-pop-in relative w-full max-w-sm pt-6">
+        <div className="absolute left-1/2 top-0 z-20 -translate-x-1/2">
+          <PinkRibbon title="Amazing!" withTails />
+        </div>
+
+        <div className="card-glossy flex flex-col items-center rounded-[34px] px-5 pb-6 pt-12 text-center">
+          {/* 3 Big Glossy Golden Stars */}
+          <div className="flex items-end justify-center gap-2">
+            <GlossyStar filled={stars >= 1} size={52} className="-rotate-12" />
+            <GlossyStar filled={stars >= 2} size={62} className="-translate-y-2" />
+            <GlossyStar filled={stars >= 3} size={52} className="rotate-12" />
+          </div>
+
+          {/* Cheering Cyan Arrow Mascot */}
+          <ArrowMascot
+            skin={mascotSkin}
+            pose="celebrating"
+            size={142}
+            className="my-1"
+          />
+
+          {/* +100 Coins Cream Capsule */}
+          <div className="mb-3 inline-flex items-center gap-2 rounded-full border-2 border-[#FFDCA8] bg-gradient-to-b from-[#FFFBF2] to-[#FFEBD1] px-5 py-1.5 shadow-inner">
+            <GoldCoin size={28} />
+            <span className="font-display font-mono-num text-2xl font-extrabold text-[#6B2D00]">
+              +{coinsEarned}
+            </span>
+          </div>
+
+          {/* Treasure Chest Progress Bar (3/5) */}
+          <div className="mb-5 flex w-full items-center gap-2 px-1">
+            <TreasureChestArt size={44} />
+            <div className="relative h-6 flex-1 overflow-hidden rounded-full border-2 border-[#D4E2F2] bg-[#E2E8F0] shadow-inner">
+              <div
+                className="h-full rounded-full bg-gradient-to-b from-[#55FF9E] to-[#00C45A] transition-all duration-300"
+                style={{ width: `${(shownChest / 5) * 100}%` }}
+              />
+              <span className="font-display font-mono-num absolute inset-0 flex items-center justify-center text-xs font-extrabold text-[#0B3D1F] drop-shadow-[0_1px_0_rgba(255,255,255,0.75)]">
+                {chestBonusAwarded ? 'Chest Unlocked! +250' : `${shownChest} / 5`}
+              </span>
+            </div>
+            <TreasureChestArt size={38} />
+          </div>
+
+          {/* Next Level (Gold) + Replay (Sky Blue) */}
+          <button
+            type="button"
+            onClick={onNextLevel}
+            className="btn-candy-gold flex h-13 w-full max-w-[260px] items-center justify-center gap-2 rounded-full font-display text-2xl font-extrabold whitespace-nowrap"
+          >
+            <span>
+              {level.isDaily
+                ? 'Continue'
+                : level.isEndless
+                ? 'Next Board'
+                : hasNextLevel
+                ? 'Next Level'
+                : 'Play Endless'}
+            </span>
+            <ChevronRight className="h-6 w-6 stroke-[3.5]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onReplay}
+            className="btn-candy-sky mt-3 flex h-11 w-44 items-center justify-center gap-2 rounded-full font-display text-lg font-bold whitespace-nowrap"
+          >
+            <RotateCcw className="h-4 w-4 stroke-[3]" />
+            <span>Replay</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* 3. Out of Lives! Modal (Screenshot 11)                                     */
+/* -------------------------------------------------------------------------- */
+
+interface OutOfLivesModalProps {
+  coins: number;
+  refillCost: number;
+  rewardedAdsEnabled: boolean;
+  onRefillFree: () => void;
+  onRefillWithCoins: () => void;
+  onRetryFresh: () => void;
+}
+
+export const OutOfLivesModal: React.FC<OutOfLivesModalProps> = ({
+  coins,
+  refillCost,
+  rewardedAdsEnabled,
+  onRefillFree,
+  onRefillWithCoins,
+  onRetryFresh,
+}) => {
+  const [secondsLeft, setSecondsLeft] = useState(899); // 14:59 live countdown
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setSecondsLeft((s) => (s > 0 ? s - 1 : 899));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
+  const ss = String(secondsLeft % 60).padStart(2, '0');
+  const canAffordRefill = coins >= refillCost;
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#004E9A]/45 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Out of Lives"
+    >
+      <div className="animate-pop-in relative w-full max-w-sm pt-6">
+        <div className="absolute left-1/2 top-0 z-20 -translate-x-1/2">
+          <PinkRibbon title="Out of Lives!" compact />
+        </div>
+        <div className="absolute -right-2 top-4 z-30">
+          <CloseCircleButton onClick={onRetryFresh} />
+        </div>
+
+        <div className="card-glossy flex flex-col items-center rounded-[34px] px-5 pb-6 pt-12 text-center">
+          {/* 3 Large Glossy Pink Hearts */}
+          <div className="mb-4 flex items-center justify-center gap-3">
+            <GlossyHeart filled={false} size={58} />
+            <GlossyHeart filled={false} size={58} />
+            <GlossyHeart filled={false} size={58} />
+          </div>
+
+          <p className="font-display text-lg font-bold text-[#6D35B5]">
+            Refill in
+          </p>
+
+          {/* Soft Peach Countdown Pill */}
+          <div className="mb-5 mt-1.5 inline-flex items-center gap-2.5 rounded-2xl bg-[#FDECE4] px-6 py-2.5">
+            <Clock className="h-6 w-6 stroke-[2.8] text-[#E6157D]" />
+            <span className="font-display font-mono-num text-2xl font-extrabold text-[#E6157D]">
+              {mm}:{ss}
+            </span>
+          </div>
+
+          {/* Glossy Green Watch & Claim Heart CTA */}
+          {rewardedAdsEnabled && (
+            <button
+              type="button"
+              onClick={onRefillFree}
+              className="btn-candy-green mb-3 flex h-13 w-full items-center justify-center gap-2.5 rounded-full font-display text-xl font-extrabold whitespace-nowrap"
+            >
+              <Film className="h-6 w-6 stroke-[2.6]" />
+              <span>Watch &amp; Claim</span>
+              <GlossyHeart filled size={24} />
+            </button>
+          )}
+
+          {/* Glossy Gold Refill Coins CTA */}
+          <button
+            type="button"
+            onClick={canAffordRefill ? onRefillWithCoins : onRetryFresh}
+            className="btn-candy-gold flex h-13 w-full items-center justify-center gap-2.5 rounded-full font-display text-xl font-extrabold whitespace-nowrap"
+          >
+            {canAffordRefill ? (
+              <>
+                <GoldCoin size={28} />
+                <span>Refill {refillCost}</span>
+              </>
+            ) : (
+              <>
+                <RotateCcw className="h-5 w-5 stroke-[3]" />
+                <span>Retry Board Free</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* 4. Paused Modal (Screenshot 9)                                             */
+/* -------------------------------------------------------------------------- */
+
+interface PausedModalProps {
+  soundEnabled: boolean;
+  musicEnabled: boolean;
+  onResume: () => void;
+  onRestart: () => void;
+  onHome: () => void;
+  onToggleSound: () => void;
+  onToggleMusic: () => void;
+}
+
+export const PausedModal: React.FC<PausedModalProps> = ({
+  soundEnabled,
+  musicEnabled,
+  onResume,
+  onRestart,
+  onHome,
+  onToggleSound,
+  onToggleMusic,
+}) => (
+  <div
+    className="fixed inset-0 z-40 flex items-center justify-center bg-[#004E9A]/45 p-4"
+    role="dialog"
+    aria-modal="true"
+    aria-label="Game Paused"
+  >
+    <div className="animate-pop-in relative w-full max-w-sm pt-6">
+      <div className="absolute left-1/2 top-0 z-20 -translate-x-1/2">
+        <PinkRibbon title="Paused" compact />
+      </div>
+      <div className="absolute -right-2 top-4 z-30">
+        <CloseCircleButton onClick={onResume} />
+      </div>
+
+      <div className="card-glossy flex flex-col items-center gap-3.5 rounded-[34px] px-6 pb-6 pt-12">
+        <button
+          type="button"
+          onClick={onResume}
+          className="btn-candy-gold flex h-13 w-full items-center justify-center gap-2.5 rounded-full font-display text-2xl font-extrabold"
+        >
+          <Play className="h-6 w-6 fill-current" />
+          <span>Resume</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onRestart}
+          className="btn-candy-sky flex h-13 w-full items-center justify-center gap-2.5 rounded-full font-display text-2xl font-extrabold"
+        >
+          <RotateCcw className="h-6 w-6 stroke-[3]" />
+          <span>Restart</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onHome}
+          className="btn-candy-purple flex h-13 w-full items-center justify-center gap-2.5 rounded-full font-display text-2xl font-extrabold"
+        >
+          <Home className="h-6 w-6 stroke-[2.8]" />
+          <span>Home</span>
+        </button>
+
+        {/* Bottom Music + Sound Dual Toggle Pills (Screenshot 9) */}
+        <div className="mt-1 grid w-full grid-cols-2 gap-3">
+          <div className="flex items-center justify-between rounded-full bg-[#FDEFF3] px-3 py-2">
+            <Music className="h-6 w-6 stroke-[2.6] text-[#FF2E7E]" />
+            <CandyToggle
+              checked={musicEnabled}
+              onChange={onToggleMusic}
+              label="Toggle music"
+            />
+          </div>
+          <div className="flex items-center justify-between rounded-full bg-[#EFE9FF] px-3 py-2">
+            <Volume2 className="h-6 w-6 stroke-[2.6] text-[#6D3DF5]" />
+            <CandyToggle
+              checked={soundEnabled}
+              onChange={onToggleSound}
+              label="Toggle sound effects"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+);
+
+/* -------------------------------------------------------------------------- */
+/* 5. Settings Modal (Screenshot 10)                                          */
+/* -------------------------------------------------------------------------- */
+
+interface SettingsModalProps {
+  progress: SavedProgress;
+  appConfig: AppConfig;
+  isAdmin: boolean;
+  onToggleSound: () => void;
+  onToggleMusic: () => void;
+  onToggleVibration: () => void;
+  onToggleTestAds: () => void;
+  onOpenThemes: () => void;
+  onOpenRateUs: () => void;
+  onOpenLegal: () => void;
+  onOpenAdmin: () => void;
+  onClose: () => void;
+}
+
+export const SettingsModal: React.FC<SettingsModalProps> = ({
+  progress,
+  appConfig,
+  isAdmin,
+  onToggleSound,
+  onToggleMusic,
+  onToggleVibration,
+  onToggleTestAds,
+  onOpenThemes,
+  onOpenRateUs,
+  onOpenLegal,
+  onOpenAdmin,
+  onClose,
+}) => {
+  return (
+    <div
+      className="fixed inset-0 z-40 flex flex-col items-center justify-center bg-[#004E9A]/45 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Settings"
+    >
+      <div className="animate-pop-in card-glossy max-h-[90dvh] w-full max-w-sm overflow-hidden rounded-[32px]">
+        {/* Pink Header Bar */}
+        <div className="flex items-center justify-between bg-gradient-to-b from-[#FF6CC0] via-[#FF3497] to-[#E01479] px-5 py-3.5 shadow-[inset_0_3px_2px_rgba(255,255,255,0.5)]">
+          <span className="w-8" aria-hidden="true" />
+          <h2 className="font-display text-2xl font-bold text-white text-stroke-pink">
+            Settings
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close settings"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#E01479] shadow"
+          >
+            <X className="h-5 w-5 stroke-[3]" />
+          </button>
+        </div>
+
+        <div className="flex max-h-[75dvh] flex-col gap-2.5 overflow-y-auto p-5 no-scrollbar">
+          {/* Sound Row */}
+          <div className="flex items-center justify-between rounded-2xl bg-[#EFE9F5] px-4 py-2.5">
+            <div className="flex items-center gap-3">
+              <Volume2 className="h-6 w-6 text-[#2563EB]" />
+              <span className="font-display text-lg font-bold text-[#1E1B4B]">
+                Sound
+              </span>
+            </div>
+            <CandyToggle
+              checked={progress.soundEnabled}
+              onChange={onToggleSound}
+              label="Toggle sound effects"
+            />
+          </div>
+
+          {/* Music Row */}
+          <div className="flex items-center justify-between rounded-2xl bg-[#EFE9F5] px-4 py-2.5">
+            <div className="flex items-center gap-3">
+              <Music className="h-6 w-6 text-[#4F46E5]" />
+              <span className="font-display text-lg font-bold text-[#1E1B4B]">
+                Music
+              </span>
+            </div>
+            <CandyToggle
+              checked={progress.musicEnabled}
+              onChange={onToggleMusic}
+              label="Toggle background music"
+            />
+          </div>
+
+          {/* Vibration Row */}
+          <div className="flex items-center justify-between rounded-2xl bg-[#EFE9F5] px-4 py-2.5">
+            <div className="flex items-center gap-3">
+              <Smartphone className="h-6 w-6 text-[#2563EB]" />
+              <span className="font-display text-lg font-bold text-[#1E1B4B]">
+                Vibration
+              </span>
+            </div>
+            <CandyToggle
+              checked={progress.vibrationEnabled}
+              onChange={onToggleVibration}
+              label="Toggle vibration"
+            />
+          </div>
+
+          {/* Local Ads Preview Toggle */}
+          {appConfig.adsEnabled && (
+            <div className="flex items-center justify-between rounded-2xl bg-[#EFE9F5] px-4 py-2.5">
+              <div className="flex items-center gap-3">
+                <Film className="h-6 w-6 text-[#D97706]" />
+                <span className="font-display text-lg font-bold text-[#1E1B4B]">
+                  Ads
+                </span>
+              </div>
+              <CandyToggle
+                checked={progress.testAdsEnabled}
+                onChange={onToggleTestAds}
+                label="Toggle ads"
+              />
+            </div>
+          )}
+
+          <div className="my-0.5 h-px bg-[#E6ECF5]" />
+
+          {/* Themes Link */}
+          {appConfig.themesShopEnabled && (
+            <button
+              type="button"
+              onClick={onOpenThemes}
+              className="flex items-center justify-between rounded-2xl bg-[#EFE9F5] px-4 py-3 text-left transition-colors hover:bg-[#E5DCF0]"
+            >
+              <div className="flex items-center gap-3">
+                <Palette className="h-6 w-6 text-[#EC4899]" />
+                <span className="font-display text-lg font-bold text-[#1E1B4B]">
+                  Themes
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 stroke-[3] text-[#1E1B4B]" />
+            </button>
+          )}
+
+          {/* Rate Us Link */}
+          {appConfig.rateUsEnabled && (
+            <button
+              type="button"
+              onClick={onOpenRateUs}
+              className="flex items-center justify-between rounded-2xl bg-[#EFE9F5] px-4 py-3 text-left transition-colors hover:bg-[#E5DCF0]"
+            >
+              <div className="flex items-center gap-3">
+                <Star className="h-6 w-6 fill-[#F59E0B] text-[#D97706]" />
+                <span className="font-display text-lg font-bold text-[#1E1B4B]">
+                  Rate Us
+                </span>
+              </div>
+              <ChevronRight className="h-5 w-5 stroke-[3] text-[#1E1B4B]" />
+            </button>
+          )}
+
+          {/* Privacy Policy & Terms Link */}
+          <button
+            type="button"
+            onClick={onOpenLegal}
+            className="flex items-center justify-between rounded-2xl bg-[#EFE9F5] px-4 py-3 text-left transition-colors hover:bg-[#E5DCF0]"
+          >
+            <div className="flex items-center gap-3">
+              <ShieldCheck className="h-6 w-6 text-[#2563EB]" />
+              <span className="font-display text-lg font-bold text-[#1E1B4B]">
+                Privacy &amp; Terms
+              </span>
+            </div>
+            <ChevronRight className="h-5 w-5 stroke-[3] text-[#1E1B4B]" />
+          </button>
+
+          {/* Admin Panel Entry */}
+          <button
+            type="button"
+            onClick={onOpenAdmin}
+            className={`flex items-center justify-between rounded-2xl px-4 py-3 text-left transition-colors ${
+              isAdmin
+                ? 'border-2 border-[#38BDF8] bg-[#E0F2FE] hover:bg-[#BAE6FD]'
+                : 'bg-[#F1F5F9] hover:bg-[#E2E8F0]'
+            }`}
+          >
+            <div className="flex items-center gap-3">
+              <Shield className="h-6 w-6 text-[#0284C7]" />
+              <span className="font-display text-lg font-bold text-[#0F172A]">
+                Admin Panel
+              </span>
+            </div>
+            <ChevronRight className="h-5 w-5 stroke-[3] text-[#0F172A]" />
+          </button>
+        </div>
+      </div>
+
+      {/* Cute Mascot Standing Below Settings Card */}
+      <div className="-mt-3 hidden sm:block">
+        <ArrowMascot skin={progress.mascotSkin} pose="standing" size={96} />
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* 6. Rewards (+200 Coins) Modal (Screenshot 5)                               */
+/* -------------------------------------------------------------------------- */
+
+interface RewardsModalProps {
+  mascotSkin: MascotSkinId;
+  rewardCoinsAmount: number;
+  adsActive: boolean;
+  onWatchRewardAd: () => void;
+  onClose: () => void;
+}
+
+export const RewardsModal: React.FC<RewardsModalProps> = ({
+  mascotSkin,
+  rewardCoinsAmount,
+  adsActive,
+  onWatchRewardAd,
+  onClose,
+}) => {
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#004E9A]/45 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Bonus Rewards"
+    >
+      <div className="animate-pop-in relative w-full max-w-sm pt-6">
+        <div className="absolute left-1/2 top-0 z-20 -translate-x-1/2">
+          <PinkRibbon title="REWARDS" compact />
+        </div>
+        <div className="absolute -right-2 top-4 z-30">
+          <CloseCircleButton onClick={onClose} />
+        </div>
+
+        <div className="card-glossy flex flex-col items-center rounded-[34px] px-6 pb-7 pt-10 text-center">
+          <ArrowMascot skin={mascotSkin} pose="coins" size={162} />
+
+          <h3 className="font-display -mt-2 text-4xl font-extrabold text-[#FF1F8F]">
+            +{rewardCoinsAmount} Coins
+          </h3>
+          <p className="mt-1 text-sm font-bold text-[#4A1C88]">
+            {adsActive
+              ? 'Watch a short rewarded ad to collect!'
+              : 'Collect a quick bonus coin bundle!'}
+          </p>
+
+          <button
+            type="button"
+            onClick={onWatchRewardAd}
+            className="btn-candy-green mt-5 flex h-13 w-full items-center justify-center gap-2.5 rounded-full font-display text-xl font-extrabold whitespace-nowrap"
+          >
+            <Film className="h-6 w-6 stroke-[2.6]" />
+            <span>Watch &amp; Claim</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* 7. Rate Us! Modal (Screenshot 3)                                           */
+/* -------------------------------------------------------------------------- */
+
+interface RateUsModalProps {
+  mascotSkin: MascotSkinId;
+  onSubmitRating: (stars: number) => void;
+  onClose: () => void;
+}
+
+export const RateUsModal: React.FC<RateUsModalProps> = ({
+  mascotSkin,
+  onSubmitRating,
+  onClose,
+}) => {
+  const [rating, setRating] = useState(5);
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-[#004E9A]/45 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Rate Us"
+    >
+      <div className="animate-pop-in relative w-full max-w-sm pt-6">
+        <div className="absolute left-1/2 top-0 z-20 -translate-x-1/2">
+          <PinkRibbon title="Rate Us!" compact />
+        </div>
+        <div className="absolute -right-2 top-4 z-30">
+          <CloseCircleButton onClick={onClose} />
+        </div>
+
+        <div className="card-glossy flex flex-col items-center rounded-[34px] px-5 pb-6 pt-10 text-center">
+          <ArrowMascot skin={mascotSkin} pose="star" size={146} />
+
+          <p className="font-display mt-1 text-xl font-bold text-[#5B21B6]">
+            Enjoying the game?
+          </p>
+
+          {/* Interactive 5 Glossy Stars */}
+          <div className="my-3 flex items-center justify-center gap-1.5">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => setRating(n)}
+                aria-label={`Rate ${n} stars`}
+                className="transition-transform hover:scale-115 active:scale-95"
+              >
+                <GlossyStar filled={n <= rating} size={42} />
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-2 grid w-full grid-cols-2 gap-3">
+            <button
+              type="button"
+              onClick={() => onSubmitRating(rating)}
+              className="btn-candy-gold h-12 rounded-full font-display text-lg font-extrabold whitespace-nowrap"
+            >
+              Rate now
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="btn-candy-sky h-12 rounded-full font-display text-lg font-extrabold whitespace-nowrap"
+            >
+              Later
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* -------------------------------------------------------------------------- */
+/* 8. Privacy Policy & Terms of Service Modal (Admin-Managed)                 */
+/* -------------------------------------------------------------------------- */
+
+interface LegalModalProps {
+  appConfig: AppConfig;
+  onClose: () => void;
+}
+
+export const LegalModal: React.FC<LegalModalProps> = ({
+  appConfig,
+  onClose,
+}) => {
+  const [section, setSection] = useState<'privacy' | 'terms'>('privacy');
+  const activeTitle =
+    section === 'privacy'
+      ? appConfig.privacyPolicyTitle
+      : appConfig.termsTitle;
+  const activeContent =
+    section === 'privacy'
+      ? appConfig.privacyPolicyContent
+      : appConfig.termsContent;
+
+  const paragraphs = activeContent.split(/\n{2,}/).filter((p) => p.trim());
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#004E9A]/55 p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Privacy Policy and Terms of Service"
+    >
+      <div className="animate-pop-in card-glossy flex max-h-[85dvh] w-full max-w-md flex-col overflow-hidden rounded-[32px]">
+        <div className="flex shrink-0 items-center justify-between bg-gradient-to-b from-[#38BDF8] to-[#0284C7] px-5 py-3.5">
+          <div className="flex items-center gap-2 text-white">
+            <ShieldCheck className="h-5 w-5" />
+            <h2 className="font-display text-lg font-extrabold">
+              Legal &amp; Privacy
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close legal modal"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-white text-[#0284C7] shadow"
+          >
+            <X className="h-5 w-5 stroke-[3]" />
+          </button>
+        </div>
+
+        {/* Section Tabs */}
+        <div className="grid shrink-0 grid-cols-2 gap-2 border-b border-slate-200 bg-[#F8FAFC] p-3">
+          <button
+            type="button"
+            onClick={() => setSection('privacy')}
+            className={`rounded-xl py-2 font-display text-sm font-bold transition-colors ${
+              section === 'privacy'
+                ? 'bg-[#0284C7] text-white shadow-sm'
+                : 'bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {appConfig.privacyPolicyTitle || 'Privacy Policy'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('terms')}
+            className={`rounded-xl py-2 font-display text-sm font-bold transition-colors ${
+              section === 'terms'
+                ? 'bg-[#0284C7] text-white shadow-sm'
+                : 'bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            {appConfig.termsTitle || 'Terms of Service'}
+          </button>
+        </div>
+
+        {/* Safe Plain-Text Policy Content */}
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-5 py-4 text-left">
+          <h3 className="font-display text-lg font-extrabold text-[#1E1B4B]">
+            {activeTitle}
+          </h3>
+          {paragraphs.map((para, idx) => (
+            <p
+              key={idx}
+              className="whitespace-pre-line text-xs leading-relaxed text-slate-700"
+            >
+              {para.trim()}
+            </p>
+          ))}
+
+          {appConfig.supportEmail && (
+            <div className="mt-4 flex items-center gap-2 rounded-xl border border-sky-200 bg-sky-50 px-3.5 py-2.5 text-xs font-semibold text-sky-900">
+              <Mail className="h-4 w-4 shrink-0 text-sky-600" />
+              <span>Support: {appConfig.supportEmail}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="shrink-0 border-t border-slate-200 bg-[#F8FAFC] p-3 text-center">
+          <button
+            type="button"
+            onClick={onClose}
+            className="btn-candy-sky h-11 w-44 rounded-full font-display text-base font-extrabold"
+          >
+            Got it
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

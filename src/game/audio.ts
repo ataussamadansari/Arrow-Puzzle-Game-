@@ -1,11 +1,9 @@
 /**
- * Procedural Web Audio synthesizer for crisp tactile puzzle feedback.
- * Zero external audio files required; respects mute state and auto-resumes on user gesture.
+ * Procedural Web Audio synthesizer for joyful casual arcade puzzle feedback,
+ * gentle toggleable background marimba music, coin chimes, and haptic vibration.
  */
 
-// Pentatonic C-major scale frequencies for satisfying ascending escape combos
 const PENTATONIC_HZ = [
-  329.63, // E4
   392.0,  // G4
   440.0,  // A4
   523.25, // C5
@@ -16,22 +14,41 @@ const PENTATONIC_HZ = [
   1046.5, // C6
 ];
 
+const MUSIC_NOTES = [
+  523.25, 659.25, 783.99, 659.25,
+  587.33, 698.46, 880.0, 698.46,
+  440.0,  523.25, 659.25, 523.25,
+  392.0,  493.88, 587.33, 493.88,
+];
+
 class SoundEngine {
   private ctx: AudioContext | null = null;
-  private muted: boolean = false;
+  private soundEnabled: boolean = true;
+  private musicEnabled: boolean = false;
+  private vibrationEnabled: boolean = false;
   private comboCount: number = 0;
   private lastEscapeAt: number = 0;
+  private musicInterval: number | null = null;
+  private musicStep: number = 0;
 
-  setMuted(muted: boolean) {
-    this.muted = muted;
-  }
+  configure(opts: {
+    soundEnabled: boolean;
+    musicEnabled: boolean;
+    vibrationEnabled: boolean;
+  }) {
+    this.soundEnabled = opts.soundEnabled;
+    this.vibrationEnabled = opts.vibrationEnabled;
+    const prevMusic = this.musicEnabled;
+    this.musicEnabled = opts.musicEnabled;
 
-  isMuted(): boolean {
-    return this.muted;
+    if (this.musicEnabled && !prevMusic) {
+      this.startMusicLoop();
+    } else if (!this.musicEnabled && prevMusic) {
+      this.stopMusicLoop();
+    }
   }
 
   private ensureContext(): AudioContext | null {
-    if (this.muted) return null;
     if (typeof window === 'undefined') return null;
     if (!this.ctx) {
       const AudioCtx =
@@ -47,8 +64,57 @@ class SoundEngine {
     return this.ctx;
   }
 
-  /** Tactile marimba/woodblock glide chime when an arrow escapes freely. */
-  playEscape() {
+  private vibrate(pattern: number | number[]) {
+    if (!this.vibrationEnabled) return;
+    if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+      try {
+        navigator.vibrate(pattern);
+      } catch {
+        // Ignore on browsers that disallow vibrate
+      }
+    }
+  }
+
+  private startMusicLoop() {
+    if (this.musicInterval !== null || typeof window === 'undefined') return;
+    this.musicInterval = window.setInterval(() => {
+      if (!this.musicEnabled) return;
+      if (!this.ctx || this.ctx.state !== 'running') return;
+      const freq = MUSIC_NOTES[this.musicStep % MUSIC_NOTES.length];
+      this.musicStep++;
+      const t = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const gain = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.0005, t);
+      gain.gain.linearRampToValueAtTime(0.028, t + 0.03);
+      gain.gain.exponentialRampToValueAtTime(0.0005, t + 0.42);
+      osc.connect(gain);
+      gain.connect(this.ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.44);
+    }, 460);
+  }
+
+  private stopMusicLoop() {
+    if (this.musicInterval !== null) {
+      window.clearInterval(this.musicInterval);
+      this.musicInterval = null;
+    }
+  }
+
+  public unlockAudio() {
+    this.ensureContext();
+    if (this.musicEnabled) {
+      this.startMusicLoop();
+    }
+  }
+
+  /** Playful bright pop + ascending marimba chime on arrow/bird escape. */
+  playEscape(isBird: boolean = false) {
+    this.vibrate(12);
+    if (!this.soundEnabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
 
@@ -63,74 +129,81 @@ class SoundEngine {
     const freq = PENTATONIC_HZ[this.comboCount];
     const t = ctx.currentTime;
 
-    // Warm sine fundamental + soft triangle harmonic
     const osc = ctx.createOscillator();
-    const harm = ctx.createOscillator();
     const gain = ctx.createGain();
-    const harmGain = ctx.createGain();
 
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, t);
-    osc.frequency.exponentialRampToValueAtTime(freq * 1.06, t + 0.09);
-
-    harm.type = 'triangle';
-    harm.frequency.setValueAtTime(freq * 2, t);
+    if (isBird) {
+      // Cheerful bird chirp glide!
+      osc.frequency.setValueAtTime(freq * 1.15, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.65, t + 0.07);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.45, t + 0.16);
+    } else {
+      osc.frequency.setValueAtTime(freq, t);
+      osc.frequency.exponentialRampToValueAtTime(freq * 1.12, t + 0.08);
+    }
 
     gain.gain.setValueAtTime(0.001, t);
     gain.gain.linearRampToValueAtTime(0.16, t + 0.012);
     gain.gain.exponentialRampToValueAtTime(0.0008, t + 0.22);
 
-    harmGain.gain.setValueAtTime(0.001, t);
-    harmGain.gain.linearRampToValueAtTime(0.045, t + 0.008);
-    harmGain.gain.exponentialRampToValueAtTime(0.0008, t + 0.09);
-
     osc.connect(gain);
-    harm.connect(harmGain);
     gain.connect(ctx.destination);
-    harmGain.connect(ctx.destination);
-
     osc.start(t);
-    harm.start(t);
     osc.stop(t + 0.24);
-    harm.stop(t + 0.11);
   }
 
-  /** Crisp muted wooden thud when an arrow collides with a blocker. */
+  /** Soft bouncy boing-thud when blocked. */
   playBlocked() {
+    this.vibrate([25, 30, 25]);
+    if (!this.soundEnabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
 
     this.comboCount = 0;
     const t = ctx.currentTime;
-
     const osc = ctx.createOscillator();
-    const osc2 = ctx.createOscillator();
     const gain = ctx.createGain();
-
     osc.type = 'triangle';
-    osc.frequency.setValueAtTime(165, t);
-    osc.frequency.exponentialRampToValueAtTime(72, t + 0.14);
-
-    osc2.type = 'sine';
-    osc2.frequency.setValueAtTime(110, t);
-    osc2.frequency.exponentialRampToValueAtTime(58, t + 0.16);
+    osc.frequency.setValueAtTime(190, t);
+    osc.frequency.exponentialRampToValueAtTime(78, t + 0.16);
 
     gain.gain.setValueAtTime(0.001, t);
     gain.gain.linearRampToValueAtTime(0.22, t + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
 
     osc.connect(gain);
-    osc2.connect(gain);
     gain.connect(ctx.destination);
-
     osc.start(t);
-    osc2.start(t);
-    osc.stop(t + 0.19);
-    osc2.stop(t + 0.19);
+    osc.stop(t + 0.2);
   }
 
-  /** Gentle crystalline ping when revealing a hint. */
+  /** Sparkling gold coin collect chime. */
+  playCoin() {
+    this.vibrate(15);
+    if (!this.soundEnabled) return;
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const t = ctx.currentTime;
+    [987.77, 1318.51].forEach((freq, idx) => {
+      const start = t + idx * 0.07;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.001, start);
+      gain.gain.linearRampToValueAtTime(0.14, start + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0008, start + 0.26);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(start + 0.28);
+    });
+  }
+
   playHint() {
+    if (!this.soundEnabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -141,7 +214,7 @@ class SoundEngine {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, t + idx * 0.065);
       gain.gain.setValueAtTime(0.001, t + idx * 0.065);
-      gain.gain.linearRampToValueAtTime(0.1, t + idx * 0.065 + 0.015);
+      gain.gain.linearRampToValueAtTime(0.11, t + idx * 0.065 + 0.015);
       gain.gain.exponentialRampToValueAtTime(0.0008, t + idx * 0.065 + 0.24);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -150,16 +223,16 @@ class SoundEngine {
     });
   }
 
-  /** Soft undo rewind blip. */
   playUndo() {
+    if (!this.soundEnabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(420, t);
-    osc.frequency.exponentialRampToValueAtTime(290, t + 0.11);
+    osc.frequency.setValueAtTime(440, t);
+    osc.frequency.exponentialRampToValueAtTime(300, t + 0.11);
     gain.gain.setValueAtTime(0.001, t);
     gain.gain.linearRampToValueAtTime(0.09, t + 0.01);
     gain.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
@@ -169,8 +242,9 @@ class SoundEngine {
     osc.stop(t + 0.13);
   }
 
-  /** Celebratory warm harmonic chord on Level Clear. */
   playVictory() {
+    this.vibrate([20, 40, 35]);
+    if (!this.soundEnabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
@@ -183,21 +257,22 @@ class SoundEngine {
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, start);
       gain.gain.setValueAtTime(0.001, start);
-      gain.gain.linearRampToValueAtTime(0.13, start + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0008, start + 0.55);
+      gain.gain.linearRampToValueAtTime(0.14, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0008, start + 0.52);
       osc.connect(gain);
       gain.connect(ctx.destination);
       osc.start(start);
-      osc.stop(start + 0.58);
+      osc.stop(start + 0.55);
     });
   }
 
-  /** Gentle low cadence on Game Over (out of hearts). */
   playGameOver() {
+    this.vibrate([40, 50, 40]);
+    if (!this.soundEnabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
-    const notes = [329.63, 293.66, 246.94];
+    const notes = [349.23, 311.13, 261.63];
 
     notes.forEach((freq, i) => {
       const start = t + i * 0.12;
@@ -215,23 +290,24 @@ class SoundEngine {
     });
   }
 
-  /** Subtle mechanical button click. */
   playClick() {
+    this.unlockAudio();
+    if (!this.soundEnabled) return;
     const ctx = this.ensureContext();
     if (!ctx) return;
     const t = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(640, t);
-    osc.frequency.exponentialRampToValueAtTime(480, t + 0.035);
+    osc.frequency.setValueAtTime(720, t);
+    osc.frequency.exponentialRampToValueAtTime(520, t + 0.038);
     gain.gain.setValueAtTime(0.001, t);
-    gain.gain.linearRampToValueAtTime(0.055, t + 0.005);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.04);
+    gain.gain.linearRampToValueAtTime(0.065, t + 0.005);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.042);
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(t);
-    osc.stop(t + 0.045);
+    osc.stop(t + 0.048);
   }
 }
 

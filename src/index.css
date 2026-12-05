@@ -2,9 +2,8 @@
 
 @layer base {
   :root {
-    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+    --font-display: 'Fredoka', system-ui, -apple-system, sans-serif;
+    --font-sans: 'Nunito', system-ui, -apple-system, sans-serif;
   }
 
   html,
@@ -14,7 +13,7 @@
     width: 100%;
     overflow: hidden;
     font-family: var(--font-sans);
-    touch-action: none;
+    touch-action: manipulation;
     user-select: none;
     -webkit-user-select: none;
   }
@@ -24,15 +23,194 @@
   }
 
   .font-mono-num {
-    font-family: var(--font-mono);
     font-variant-numeric: tabular-nums;
   }
 }
 
-/* Crisp accessible focus ring */
-button:focus-visible {
-  outline: 2px solid #2563EB;
+button:focus-visible,
+input:focus-visible {
+  outline: 3px solid #FFE600;
   outline-offset: 2px;
+}
+
+/* Vibrant sky backdrops matching selectable Background Themes */
+.sky-bg-classic {
+  background: radial-gradient(circle at 50% 42%, #4BE8FF 0%, #0BBFFF 48%, #008EFF 100%);
+}
+.sky-bg-berry {
+  background: radial-gradient(circle at 50% 42%, #FF8CD9 0%, #D946EF 52%, #7E22CE 100%);
+}
+.sky-bg-lagoon {
+  background: radial-gradient(circle at 50% 42%, #67F7D8 0%, #14C8B4 52%, #028496 100%);
+}
+.sky-bg-twilight {
+  background: radial-gradient(circle at 50% 42%, #7C8CFF 0%, #4F46E5 52%, #2E1D86 100%);
+}
+
+/* Glossy 3D Candy Buttons matching Behance reference */
+.btn-candy-gold {
+  position: relative;
+  background: linear-gradient(180deg, #FFF24A 0%, #FFD400 46%, #FFA800 100%);
+  border: 2.5px solid #FF9500;
+  box-shadow:
+    inset 0 4px 2px rgba(255, 255, 255, 0.72),
+    inset 0 -4px 4px rgba(217, 119, 6, 0.45),
+    0 5px 0 #D97706,
+    0 9px 18px rgba(0, 68, 140, 0.25);
+  color: #5C2800;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms ease;
+}
+.btn-candy-gold:hover {
+  filter: brightness(1.03);
+}
+.btn-candy-gold:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 3px 2px rgba(255, 255, 255, 0.6),
+    inset 0 -2px 3px rgba(217, 119, 6, 0.45),
+    0 2px 0 #D97706,
+    0 4px 10px rgba(0, 68, 140, 0.22);
+}
+
+.btn-candy-green {
+  position: relative;
+  background: linear-gradient(180deg, #56FFAC 0%, #1CE880 48%, #00BE62 100%);
+  border: 2.5px solid #00A854;
+  box-shadow:
+    inset 0 4px 2px rgba(255, 255, 255, 0.65),
+    inset 0 -4px 4px rgba(0, 130, 65, 0.35),
+    0 4px 0 #009248,
+    0 8px 16px rgba(0, 68, 140, 0.22);
+  color: #093D22;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms ease;
+}
+.btn-candy-green:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 3px 2px rgba(255, 255, 255, 0.55),
+    0 1px 0 #009248,
+    0 4px 8px rgba(0, 68, 140, 0.2);
+}
+
+.btn-candy-sky {
+  position: relative;
+  background: linear-gradient(180deg, #C7F4FF 0%, #70DCFF 50%, #24B7FF 100%);
+  border: 2.5px solid #129AE8;
+  box-shadow:
+    inset 0 4px 2px rgba(255, 255, 255, 0.78),
+    inset 0 -3px 4px rgba(2, 132, 199, 0.35),
+    0 4px 0 #0E86CE,
+    0 8px 16px rgba(0, 68, 140, 0.2);
+  color: #0A4380;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms ease;
+}
+.btn-candy-sky:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.65),
+    0 1px 0 #0E86CE;
+}
+
+.btn-candy-purple {
+  position: relative;
+  background: linear-gradient(180deg, #F0C9FF 0%, #D796FF 48%, #B468FF 100%);
+  border: 2.5px solid #9648EB;
+  box-shadow:
+    inset 0 4px 2px rgba(255, 255, 255, 0.72),
+    inset 0 -3px 4px rgba(126, 34, 206, 0.32),
+    0 4px 0 #8234D6,
+    0 8px 16px rgba(0, 68, 140, 0.22);
+  color: #3D1275;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms ease;
+}
+.btn-candy-purple:active {
+  transform: translateY(3px);
+  box-shadow:
+    inset 0 2px 2px rgba(255, 255, 255, 0.6),
+    0 1px 0 #8234D6;
+}
+
+.btn-candy-pink {
+  position: relative;
+  background: linear-gradient(180deg, #FF79C4 0%, #FF389C 52%, #E6157D 100%);
+  border: 2.5px solid #D10C6F;
+  box-shadow:
+    inset 0 4px 2px rgba(255, 255, 255, 0.62),
+    inset 0 -3px 4px rgba(180, 10, 95, 0.4),
+    0 4px 0 #BD0A64,
+    0 8px 16px rgba(0, 68, 140, 0.22);
+  color: #FFFFFF;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms ease;
+}
+
+/* Soft glossy white card surface */
+.card-glossy {
+  background: linear-gradient(180deg, #FFFFFF 0%, #F7FAFF 100%);
+  border: 3px solid rgba(255, 255, 255, 0.92);
+  box-shadow:
+    0 14px 32px rgba(0, 82, 165, 0.22),
+    0 4px 0 rgba(186, 224, 255, 0.85),
+    inset 0 2px 0 #FFFFFF;
+}
+
+/* Glossy circular icon buttons (Back, Close, Pause, Gear) */
+.btn-circle-glossy {
+  background: linear-gradient(180deg, #FFFFFF 0%, #E7F4FF 100%);
+  border: 2.5px solid #FFFFFF;
+  box-shadow:
+    0 4px 0 rgba(12, 118, 200, 0.28),
+    0 6px 14px rgba(0, 68, 140, 0.22),
+    inset 0 2px 2px #FFFFFF;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.btn-circle-glossy:active {
+  transform: translateY(2px);
+}
+
+/* Pink header text stroke effect */
+.text-stroke-pink {
+  text-shadow:
+    0 2px 0 #B50E65,
+    0 -1px 0 #B50E65,
+    1px 0 0 #B50E65,
+    -1px 0 0 #B50E65,
+    0 4px 8px rgba(130, 0, 70, 0.28);
+}
+
+.text-stroke-purple {
+  text-shadow:
+    0 2px 0 #FFFFFF,
+    0 -2px 0 #FFFFFF,
+    2px 0 0 #FFFFFF,
+    -2px 0 0 #FFFFFF,
+    0 4px 10px rgba(0, 72, 150, 0.22);
+}
+
+@keyframes floatGentle {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-7px); }
+}
+
+.animate-float-gentle {
+  animation: floatGentle 2.8s ease-in-out infinite;
+}
+
+@keyframes popIn {
+  0% { opacity: 0; transform: scale(0.92) translateY(8px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+.animate-pop-in {
+  animation: popIn 180ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+/* Clean hidden scrollbar for Journey map */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
 }
 
 @media (prefers-reduced-motion: reduce) {

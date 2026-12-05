@@ -1,0 +1,240 @@
+import React, { useEffect, useRef } from 'react';
+import { Lock, Play, Trophy } from 'lucide-react';
+import { LEVEL_CONFIGS } from '../game/generator';
+import { SavedProgress } from '../game/types';
+import { BackCircleButton, PinkRibbon } from './Chrome';
+import { GlossyStar } from './GameArt';
+
+interface JourneyScreenProps {
+  progress: SavedProgress;
+  onSelectLevel: (levelNumber: number) => void;
+  onOpenLeaderboard: () => void;
+  onBack: () => void;
+}
+
+/** S-curve horizontal offsets (%) matching the winding Journey path */
+const X_PATTERN = [26, 68, 46, 22, 48, 68, 30, 62];
+
+export const JourneyScreen: React.FC<JourneyScreenProps> = ({
+  progress,
+  onSelectLevel,
+  onOpenLeaderboard,
+  onBack,
+}) => {
+  const currentLevel = Math.max(1, progress.highestUnlocked);
+  const currentRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    currentRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }, []);
+
+  // Infinite Journey Window: always shows at least 12 levels ahead of your current unlocked frontier!
+  const maxVisibleLevel = Math.max(24, currentLevel + 12);
+  // Keep DOM crisp even at very high levels (e.g., Level 500+) by showing a generous 60-level rolling window around current
+  const minVisibleLevel = Math.max(1, maxVisibleLevel - 59);
+  const levelNumbers: number[] = [];
+  for (let n = minVisibleLevel; n <= maxVisibleLevel; n++) {
+    levelNumbers.push(n);
+  }
+
+  const stepY = 114;
+  const totalHeight = levelNumbers.length * stepY + 130;
+  const nodes = levelNumbers.map((levelNum, idx) => {
+    const xPct = X_PATTERN[(levelNum - 1) % X_PATTERN.length];
+    const yPx = totalHeight - 84 - idx * stepY;
+    const preset = LEVEL_CONFIGS[levelNum - 1];
+    return {
+      levelNumber: levelNum,
+      name: preset ? preset.name : `Stage ${levelNum}`,
+      xPct,
+      yPx,
+    };
+  });
+
+  const pathWidth = 360;
+  const pathPoints = nodes.map((n) => ({
+    x: (n.xPct / 100) * pathWidth,
+    y: n.yPx,
+  }));
+
+  let svgPathD = '';
+  if (pathPoints.length > 0) {
+    svgPathD = `M ${pathPoints[0].x} ${pathPoints[0].y}`;
+    for (let i = 1; i < pathPoints.length; i++) {
+      const prev = pathPoints[i - 1];
+      const curr = pathPoints[i];
+      const midX = (prev.x + curr.x) / 2;
+      const midY = (prev.y + curr.y) / 2;
+      svgPathD += ` Q ${prev.x} ${midY}, ${midX} ${midY} T ${curr.x} ${curr.y}`;
+    }
+  }
+
+  return (
+    <div className="relative z-10 flex min-h-0 w-full flex-1 flex-col items-center">
+      {/* Top Header with Back Circle + Curved Magenta Journey Ribbon + Leaderboard Shortcut */}
+      <div className="relative flex w-full max-w-md items-center justify-center px-5 pb-2 pt-4">
+        <div className="absolute left-5 top-4">
+          <BackCircleButton onClick={onBack} label="Back to Home" />
+        </div>
+        <PinkRibbon title="Journey ∞" compact />
+        <button
+          type="button"
+          onClick={onOpenLeaderboard}
+          aria-label="Open Leaderboard"
+          className="btn-circle-glossy absolute right-5 top-4 inline-flex h-11 w-11 items-center justify-center rounded-full text-[#D97706] hover:scale-105"
+        >
+          <Trophy className="h-5 w-5 stroke-[2.6]" />
+        </button>
+      </div>
+
+      {/* Scrollable Winding Path Stage */}
+      <div className="no-scrollbar relative w-full max-w-[380px] flex-1 overflow-y-auto px-2 pb-28 pt-2">
+        <div
+          className="relative mx-auto w-[360px]"
+          style={{ height: `${totalHeight}px` }}
+        >
+          {/* Winding 3D Cream-Peach Path SVG */}
+          <svg
+            width={pathWidth}
+            height={totalHeight}
+            viewBox={`0 0 ${pathWidth} ${totalHeight}`}
+            fill="none"
+            className="pointer-events-none absolute inset-0"
+            aria-hidden="true"
+          >
+            <path
+              d={svgPathD}
+              stroke="rgba(0, 72, 150, 0.18)"
+              strokeWidth="40"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              transform="translate(0, 8)"
+            />
+            <path
+              d={svgPathD}
+              stroke="#E6C3A5"
+              strokeWidth="36"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              transform="translate(0, 4)"
+            />
+            <path
+              d={svgPathD}
+              stroke="#FCE7D6"
+              strokeWidth="32"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          </svg>
+
+          {/* Interactive 3D Level Pedestals */}
+          {nodes.map(({ levelNumber, name, xPct, yPx }) => {
+            const rec = progress.levels[levelNumber];
+            const isCompleted = Boolean(rec?.completed);
+            const isCurrent = levelNumber === currentLevel;
+            // Strict progression: ONLY levels <= highestUnlocked are unlocked; next levels remain locked
+            const isLocked = levelNumber > progress.highestUnlocked;
+            const earnedStars = rec?.bestStars ?? 0;
+
+            const discClasses = isLocked
+              ? 'from-[#D6DDE6] via-[#B4C0CE] to-[#94A3B8] border-[#7D8C9E]'
+              : isCurrent && !isCompleted
+              ? 'from-[#FFF04A] via-[#FFCA00] to-[#F59200] border-[#D97706]'
+              : isCompleted
+              ? 'from-[#3BF58D] via-[#0CD465] to-[#00A84C] border-[#009441]'
+              : 'from-[#FFF04A] via-[#FFCA00] to-[#F59200] border-[#D97706]';
+
+            return (
+              <button
+                key={levelNumber}
+                ref={isCurrent ? currentRef : undefined}
+                type="button"
+                onClick={() => {
+                  if (!isLocked) onSelectLevel(levelNumber);
+                }}
+                disabled={isLocked}
+                style={{
+                  left: `${xPct}%`,
+                  top: `${yPx}px`,
+                  transform: 'translate(-50%, -50%)',
+                }}
+                aria-label={`Level ${levelNumber}: ${name}${
+                  isLocked
+                    ? ' (Locked)'
+                    : isCompleted
+                    ? ` (Completed, ${earnedStars} of 3 stars)`
+                    : ' (Current unlocked level)'
+                }`}
+                className={`group absolute flex flex-col items-center focus-visible:rounded-full ${
+                  isLocked ? 'cursor-not-allowed opacity-95' : 'cursor-pointer'
+                }`}
+              >
+                {/* White 3D Rim Pedestal (z-0 so stars cleanly sit in front with z-10!) */}
+                <div
+                  className={`relative z-0 flex h-[62px] w-[84px] items-center justify-center rounded-[999px] border-[4px] border-white bg-white shadow-[0_7px_0_#C7DDF2,0_12px_18px_rgba(0,68,140,0.25)] transition-transform ${
+                    !isLocked
+                      ? 'group-hover:scale-108 group-active:translate-y-1'
+                      : ''
+                  } ${isCurrent ? 'ring-4 ring-[#FFE600]/85' : ''}`}
+                >
+                  <div
+                    className={`flex h-full w-full items-center justify-center rounded-[999px] border-b-[4px] bg-gradient-to-b shadow-[inset_0_3px_3px_rgba(255,255,255,0.65)] ${discClasses}`}
+                  >
+                    <span className="font-display text-2xl font-extrabold text-white drop-shadow-[0_2px_0_rgba(0,0,0,0.28)]">
+                      {levelNumber}
+                    </span>
+                  </div>
+
+                  {/* Padlock badge strictly on all locked levels (> highestUnlocked) */}
+                  {isLocked && (
+                    <span className="absolute -bottom-1.5 -right-2 z-20 flex h-8 w-8 items-center justify-center rounded-xl border-2 border-[#334155] bg-[#E2ECF5] text-[#1E293B] shadow">
+                      <Lock className="h-4 w-4 stroke-[2.8]" />
+                    </span>
+                  )}
+                </div>
+
+                {/* FIXED STAR UI: z-10 ensures all 3 glossy stars sit fully visible IN FRONT of pedestal rim! */}
+                {isCompleted && (
+                  <div className="relative z-10 -mt-3 flex flex-col items-center">
+                    <div className="flex items-center gap-0.5 rounded-full border border-white/90 bg-white px-2 py-0.5 shadow-[0_3px_8px_rgba(0,68,140,0.22)]">
+                      {[1, 2, 3].map((starIdx) => (
+                        <GlossyStar
+                          key={starIdx}
+                          filled={earnedStars >= starIdx}
+                          size={21}
+                        />
+                      ))}
+                    </div>
+                    <span className="font-display font-mono-num mt-0.5 rounded-full bg-[#0A539E]/85 px-2 py-0.5 text-[10px] font-bold leading-none text-white shadow-xs">
+                      {earnedStars}/3 ★
+                    </span>
+                  </div>
+                )}
+
+                {isCurrent && !isCompleted && (
+                  <div className="relative z-10 -mt-3 flex items-center gap-0.5 rounded-full border border-white/90 bg-white px-2 py-0.5 shadow-[0_3px_8px_rgba(0,68,140,0.2)]">
+                    <GlossyStar filled={false} size={19} />
+                    <GlossyStar filled={false} size={19} />
+                    <GlossyStar filled={false} size={19} />
+                  </div>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Bottom Gold CTA: Play Level N */}
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex justify-center bg-gradient-to-t from-[#008EFF] via-[#009BFF]/75 to-transparent px-5 pb-4 pt-8">
+        <button
+          type="button"
+          onClick={() => onSelectLevel(currentLevel)}
+          className="btn-candy-gold pointer-events-auto flex h-14 w-full max-w-[320px] items-center justify-center gap-3 rounded-full text-2xl font-extrabold whitespace-nowrap"
+        >
+          <Play className="h-7 w-7 fill-[#6B2D00] text-[#6B2D00]" />
+          <span className="font-display">Play Level {currentLevel}</span>
+        </button>
+      </div>
+    </div>
+  );
+};

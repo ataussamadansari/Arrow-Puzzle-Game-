@@ -752,23 +752,40 @@ export const LEVEL_CONFIGS: LevelConfig[] = [
 
 const levelCache = new Map<number, LevelData>();
 
+const INFINITE_SHAPES: BoardShape[] = [
+  'square',
+  'diamond',
+  'frame',
+  'pillars',
+  'heart',
+  'hourglass',
+  'plus',
+  'chevron',
+  'fortress',
+  'compass',
+];
+
 export function getCampaignLevel(levelNumber: number): LevelData {
-  const clamped = Math.max(1, Math.min(LEVEL_CONFIGS.length, levelNumber));
-  const cached = levelCache.get(clamped);
+  const num = Math.max(1, Math.floor(levelNumber));
+  const cached = levelCache.get(num);
   if (cached) {
     return {
       ...cached,
-      arrows: cached.arrows.map((a) => ({ ...a, cells: a.cells.map((c) => ({ ...c })), dir: { ...a.dir } })),
+      arrows: cached.arrows.map((a) => ({
+        ...a,
+        cells: a.cells.map((c) => ({ ...c })),
+        dir: { ...a.dir },
+      })),
     };
   }
 
   let data: LevelData;
-  if (clamped === 1) {
+  if (num === 1) {
     data = buildLevel1();
-  } else if (clamped === 2) {
+  } else if (num === 2) {
     data = buildLevel2();
-  } else {
-    const cfg = LEVEL_CONFIGS[clamped - 1];
+  } else if (num <= LEVEL_CONFIGS.length) {
+    const cfg = LEVEL_CONFIGS[num - 1];
     const mask = buildMask(cfg.width, cfg.height, cfg.shape);
     const arrows = generateSolvableArrows(
       cfg.width,
@@ -789,12 +806,50 @@ export function getCampaignLevel(levelNumber: number): LevelData {
       mask,
       arrows,
     };
+  } else {
+    // Infinite deterministic procedural levels for 25, 26, 27 ... ∞
+    const seed = 3100 + num * 173;
+    const shape = INFINITE_SHAPES[(num - 25) % INFINITE_SHAPES.length];
+    const sizeCycle = [9, 10, 10, 11, 11, 12];
+    const dim = sizeCycle[(num - 25) % sizeCycle.length];
+    const mask = buildMask(dim, dim, shape);
+    const minLen = 3 + ((num % 2 === 0) ? 1 : 0);
+    const maxLen = Math.min(9, 6 + (num % 4));
+    const bendChance = 0.72 + ((num % 3) * 0.03);
+    const arrows = generateSolvableArrows(
+      dim,
+      dim,
+      mask,
+      seed,
+      minLen,
+      maxLen,
+      bendChance
+    );
+    data = {
+      levelNumber: num,
+      name: `Stage ${num}`,
+      chapter: 'Masterwork',
+      width: dim,
+      height: dim,
+      mask,
+      arrows,
+    };
   }
 
-  levelCache.set(clamped, data);
+  // Keep cache bounded so infinite scrolling never grows memory unboundedly
+  if (levelCache.size > 120) {
+    const firstKey = levelCache.keys().next().value;
+    if (firstKey !== undefined) levelCache.delete(firstKey);
+  }
+  levelCache.set(num, data);
+
   return {
     ...data,
-    arrows: data.arrows.map((a) => ({ ...a, cells: a.cells.map((c) => ({ ...c })), dir: { ...a.dir } })),
+    arrows: data.arrows.map((a) => ({
+      ...a,
+      cells: a.cells.map((c) => ({ ...c })),
+      dir: { ...a.dir },
+    })),
   };
 }
 
@@ -857,3 +912,31 @@ export function generateTitleDemoBoard(seed: number): LevelData {
     arrows,
   };
 }
+
+/** Generates a deterministic daily challenge puzzle from YYYY-MM-DD. */
+export function generateDailyChallengeLevel(dateKey: string): LevelData {
+  let hash = 2166136261;
+  for (let i = 0; i < dateKey.length; i++) {
+    hash ^= dateKey.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  const seed = Math.abs(hash) + 991;
+  const rng = mulberry32(seed);
+  const shapes: BoardShape[] = ['diamond', 'heart', 'compass', 'fortress', 'hourglass'];
+  const shape = shapes[Math.floor(rng() * shapes.length)];
+  const width = 8;
+  const height = 8;
+  const mask = buildMask(width, height, shape);
+  const arrows = generateSolvableArrows(width, height, mask, seed, 3, 6, 0.72);
+  return {
+    levelNumber: 0,
+    name: 'Daily Challenge',
+    chapter: 'Daily Challenge',
+    width,
+    height,
+    mask,
+    arrows,
+    isDaily: true,
+  };
+}
+

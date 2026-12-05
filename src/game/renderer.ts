@@ -1,16 +1,27 @@
+import { cellKey } from './generator';
 import {
-  cellKey,
-  findBlocker,
-  findFreeArrows,
-  MONOCHROME_INK,
-  SWISS_INK_PALETTE,
-} from './generator';
-import { ArrowData, Direction, HintState, InkMode, LevelData, Point } from './types';
+  ArrowData,
+  ArrowThemeId,
+  Direction,
+  GameMode,
+  HintState,
+  LevelData,
+  Point,
+} from './types';
+
+export const ARROW_THEME_PALETTES: Record<ArrowThemeId, string[]> = {
+  // Matches Screenshot 8 "Arrow Out": crisp royal violet + bright aqua highlights
+  behance: ['#6B3DF5', '#00CCF5', '#7B4BFF', '#4F46E5', '#15B8E6'],
+  candy: ['#FF3E9D', '#00D2FF', '#9B51E0', '#FF9F1C', '#1DD182'],
+  sunset: ['#FF4D6D', '#FF8C42', '#9D4EDD', '#FF595E', '#FFB703'],
+  lagoon: ['#00B4D8', '#06D6A0', '#118AB2', '#0CB89E', '#3A86FF'],
+  ink: ['#1E293B', '#2357B8', '#0E766E', '#B85D19', '#5643B8'],
+};
 
 interface EscapingAnim {
   arrow: ArrowData;
-  dist: number; // grid units advanced
-  speed: number; // grid units / sec
+  dist: number;
+  speed: number;
   exitThreshold: number;
   burstSpawned: boolean;
   opacity: number;
@@ -51,7 +62,7 @@ export interface EngineCallbacks {
   onZoomChange?: (zoom: number) => void;
 }
 
-const MAX_PARTICLES = 120;
+const MAX_PARTICLES = 130;
 
 export class ArrowBoardEngine {
   private canvas: HTMLCanvasElement;
@@ -62,25 +73,20 @@ export class ArrowBoardEngine {
   private lastTime: number = 0;
   private clock: number = 0;
 
-  // Logical state synced from React
   private level: LevelData | null = null;
   private activeArrows: ArrowData[] = [];
-  private inkMode: InkMode = 'swiss';
+  private arrowTheme: ArrowThemeId = 'behance';
+  private gameMode: GameMode = 'arrow_out';
   private showSightline: boolean = false;
   private hint: HintState | null = null;
   private interactive: boolean = true;
-  private demoMode: boolean = false;
-  private demoTimer: number = 0;
-  private demoRespawnCallback: (() => void) | null = null;
 
-  // Animation pools
   private escaping: EscapingAnim[] = [];
   private blockedAnims: Map<number, BlockedAnim> = new Map();
   private impactFlashes: ImpactFlash[] = [];
   private particles: Particle[] = [];
   private boardSpawnTime: number = 0;
 
-  // Camera & micro-shake
   private widthCss: number = 800;
   private heightCss: number = 600;
   private dpr: number = 1;
@@ -92,7 +98,6 @@ export class ArrowBoardEngine {
   private shakeDuration: number = 0.24;
   private shakeAmp: number = 0;
 
-  // Pointer state
   private hoveredArrowId: number | null = null;
   private pointerDown: boolean = false;
   private isDragging: boolean = false;
@@ -101,7 +106,6 @@ export class ArrowBoardEngine {
   private lastDragX: number = 0;
   private lastDragY: number = 0;
 
-  // Layout cache
   private boardOriginX: number = 0;
   private boardOriginY: number = 0;
   private cellSize: number = 56;
@@ -151,7 +155,6 @@ export class ArrowBoardEngine {
 
   public syncActiveArrows(activeArrows: ArrowData[]) {
     this.activeArrows = activeArrows;
-    // Clear hover if hovered arrow is gone
     if (
       this.hoveredArrowId !== null &&
       !activeArrows.some((a) => a.id === this.hoveredArrowId)
@@ -161,19 +164,17 @@ export class ArrowBoardEngine {
   }
 
   public setVisualOptions(options: {
-    inkMode: InkMode;
+    arrowTheme: ArrowThemeId;
+    gameMode: GameMode;
     showSightline: boolean;
     hint: HintState | null;
     interactive: boolean;
-    demoMode?: boolean;
-    onDemoComplete?: () => void;
   }) {
-    this.inkMode = options.inkMode;
+    this.arrowTheme = options.arrowTheme;
+    this.gameMode = options.gameMode;
     this.showSightline = options.showSightline;
     this.hint = options.hint;
     this.interactive = options.interactive;
-    this.demoMode = Boolean(options.demoMode);
-    this.demoRespawnCallback = options.onDemoComplete ?? null;
   }
 
   public triggerEscapeAnimation(arrow: ArrowData) {
@@ -192,8 +193,8 @@ export class ArrowBoardEngine {
     this.escaping.push({
       arrow,
       dist: 0,
-      speed: this.reducedMotion ? 36 : 16,
-      exitThreshold: distToEdge + totalLen + 3.5,
+      speed: this.reducedMotion ? 36 : 16.5,
+      exitThreshold: distToEdge + totalLen + 3.8,
       burstSpawned: false,
       opacity: 1,
     });
@@ -278,26 +279,22 @@ export class ArrowBoardEngine {
 
   private computeLayout() {
     if (!this.level) return;
-    const padX = this.demoMode ? 48 : 36;
-    const padY = this.demoMode ? 48 : 36;
+    const padX = 28;
+    const padY = 28;
     const availW = Math.max(180, this.widthCss - padX * 2);
     const availH = Math.max(180, this.heightCss - padY * 2);
 
     const baseCell = Math.min(
-      availW / (this.level.width + 0.8),
-      availH / (this.level.height + 0.8),
-      78
+      availW / (this.level.width + 0.9),
+      availH / (this.level.height + 0.9),
+      74
     );
 
     this.cellSize = baseCell * this.zoom;
     const boardW = this.level.width * this.cellSize;
     const boardH = this.level.height * this.cellSize;
 
-    // On wide desktop Title Screen, offset live board gently to the right so title lockup has calm negative space
-    const demoShiftX =
-      this.demoMode && this.widthCss >= 960 ? this.widthCss * 0.2 : 0;
-
-    this.boardOriginX = (this.widthCss - boardW) / 2 + demoShiftX + this.panX;
+    this.boardOriginX = (this.widthCss - boardW) / 2 + this.panX;
     this.boardOriginY = (this.heightCss - boardH) / 2 + this.panY;
   }
 
@@ -317,7 +314,6 @@ export class ArrowBoardEngine {
     const cellX = Math.floor(gx);
     const cellY = Math.floor(gy);
 
-    // 1. Direct cell hit
     for (const a of this.activeArrows) {
       for (const c of a.cells) {
         if (c.x === cellX && c.y === cellY) {
@@ -326,7 +322,6 @@ export class ArrowBoardEngine {
       }
     }
 
-    // 2. Generous proximity tolerance (within 0.42 cells of any segment center) for smooth touch tapping
     let bestId: number | null = null;
     let bestDistSq = 0.44 * 0.44;
     for (const a of this.activeArrows) {
@@ -344,7 +339,7 @@ export class ArrowBoardEngine {
   }
 
   private onPointerDown = (e: PointerEvent) => {
-    if (!this.interactive && !this.demoMode) return;
+    if (!this.interactive) return;
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     this.pointerDown = true;
     this.isDragging = false;
@@ -355,7 +350,7 @@ export class ArrowBoardEngine {
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    if (this.pointerDown && !this.demoMode) {
+    if (this.pointerDown) {
       const totalDx = e.clientX - this.downClientX;
       const totalDy = e.clientY - this.downClientY;
       if (Math.hypot(totalDx, totalDy) > 7 && this.zoom > 1.02) {
@@ -375,7 +370,7 @@ export class ArrowBoardEngine {
       }
     }
 
-    if (!this.interactive && !this.demoMode) {
+    if (!this.interactive) {
       this.hoveredArrowId = null;
       this.canvas.style.cursor = 'default';
       return;
@@ -397,30 +392,10 @@ export class ArrowBoardEngine {
       return;
     }
 
-    if (!this.interactive && !this.demoMode) return;
+    if (!this.interactive) return;
     const hit = this.hitTestArrow(e.clientX, e.clientY);
     if (hit !== null) {
-      if (this.demoMode) {
-        // Allow playful interactive clicks right on the Title Screen live backdrop!
-        const arrow = this.activeArrows.find((a) => a.id === hit);
-        if (arrow && this.level) {
-          const blocker = findBlocker(
-            arrow,
-            this.activeArrows,
-            this.level.width,
-            this.level.height
-          );
-          if (!blocker) {
-            this.activeArrows = this.activeArrows.filter((a) => a.id !== hit);
-            this.triggerEscapeAnimation(arrow);
-            this.demoTimer = 0.25;
-          } else {
-            this.triggerBlockedAnimation(arrow, blocker.cell, blocker.emptySteps);
-          }
-        }
-      } else {
-        this.callbacks.onArrowTap(hit);
-      }
+      this.callbacks.onArrowTap(hit);
     }
   };
 
@@ -429,7 +404,7 @@ export class ArrowBoardEngine {
   };
 
   private onWheel = (e: WheelEvent) => {
-    if (this.demoMode || !this.interactive) return;
+    if (!this.interactive) return;
     e.preventDefault();
     const factor = e.deltaY < 0 ? 1.1 : 0.91;
     this.setZoom(this.targetZoom * factor);
@@ -447,37 +422,12 @@ export class ArrowBoardEngine {
   };
 
   private update(dt: number) {
-    // Smooth camera zoom interpolation
     this.zoom += (this.targetZoom - this.zoom) * Math.min(1, dt * 14);
     this.computeLayout();
 
-    // Title screen gentle auto-solving showcase
-    if (this.demoMode && this.level) {
-      this.demoTimer += dt;
-      if (this.activeArrows.length === 0 && this.escaping.length === 0) {
-        if (this.demoTimer > 0.75) {
-          this.demoTimer = 0;
-          this.demoRespawnCallback?.();
-        }
-      } else if (this.demoTimer > 0.62 && this.activeArrows.length > 0) {
-        this.demoTimer = 0;
-        const free = findFreeArrows(
-          this.activeArrows,
-          this.level.width,
-          this.level.height
-        );
-        if (free.length > 0) {
-          const pick = free[Math.floor(Math.random() * free.length)];
-          this.activeArrows = this.activeArrows.filter((a) => a.id !== pick.id);
-          this.triggerEscapeAnimation(pick);
-        }
-      }
-    }
-
-    // Update escaping snake arrows
     for (let i = this.escaping.length - 1; i >= 0; i--) {
       const anim = this.escaping[i];
-      anim.speed += dt * 44; // crisp acceleration
+      anim.speed += dt * 46;
       anim.dist += anim.speed * dt;
 
       if (!anim.burstSpawned && this.level) {
@@ -497,17 +447,13 @@ export class ArrowBoardEngine {
       }
 
       if (anim.dist > anim.exitThreshold - 2.2) {
-        anim.opacity = Math.max(
-          0,
-          (anim.exitThreshold - anim.dist) / 2.2
-        );
+        anim.opacity = Math.max(0, (anim.exitThreshold - anim.dist) / 2.2);
       }
       if (anim.dist >= anim.exitThreshold) {
         this.escaping.splice(i, 1);
       }
     }
 
-    // Update blocked lunge + recoil animations
     for (const [arrowId, anim] of this.blockedAnims.entries()) {
       anim.elapsed += dt;
       if (!anim.impactFired && anim.elapsed >= anim.lungeDuration) {
@@ -528,7 +474,6 @@ export class ArrowBoardEngine {
       }
     }
 
-    // Update impact flashes
     for (let i = this.impactFlashes.length - 1; i >= 0; i--) {
       this.impactFlashes[i].elapsed += dt;
       if (this.impactFlashes[i].elapsed >= this.impactFlashes[i].duration) {
@@ -536,12 +481,10 @@ export class ArrowBoardEngine {
       }
     }
 
-    // Update shake
     if (this.shakeTime > 0) {
       this.shakeTime = Math.max(0, this.shakeTime - dt);
     }
 
-    // Update particles
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += dt;
@@ -558,9 +501,10 @@ export class ArrowBoardEngine {
     }
   }
 
-  private getArrowInk(arrow: ArrowData): string {
-    if (this.inkMode === 'monochrome') return MONOCHROME_INK;
-    return SWISS_INK_PALETTE[arrow.colorIndex % SWISS_INK_PALETTE.length];
+  private getArrowColor(arrow: ArrowData): string {
+    const palette =
+      ARROW_THEME_PALETTES[this.arrowTheme] ?? ARROW_THEME_PALETTES.behance;
+    return palette[arrow.colorIndex % palette.length];
   }
 
   private spawnExitParticles(arrow: ArrowData, edgeDist: number) {
@@ -570,27 +514,26 @@ export class ArrowBoardEngine {
       this.boardOriginX + (head.x + 0.5 + arrow.dir.dx * edgeDist) * this.cellSize;
     const ey =
       this.boardOriginY + (head.y + 0.5 + arrow.dir.dy * edgeDist) * this.cellSize;
-    const color = this.getArrowInk(arrow);
+    const color = this.getArrowColor(arrow);
 
-    const count = 9;
-    for (let i = 0; i < count; i++) {
+    for (let i = 0; i < 10; i++) {
       if (this.particles.length >= MAX_PARTICLES) break;
-      const spread = (Math.random() - 0.5) * 1.4;
+      const spread = (Math.random() - 0.5) * 1.5;
       const baseAngle = Math.atan2(arrow.dir.dy, arrow.dir.dx);
       const angle = baseAngle + spread;
-      const speed = 70 + Math.random() * 140;
+      const speed = 75 + Math.random() * 145;
       this.particles.push({
         x: ex,
         y: ey,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        size: 3 + Math.random() * 3.5,
-        color,
-        alpha: 0.9,
+        size: 4 + Math.random() * 4,
+        color: i % 3 === 0 ? '#FFE600' : color,
+        alpha: 0.95,
         life: 0,
-        maxLife: 0.36 + Math.random() * 0.22,
+        maxLife: 0.38 + Math.random() * 0.24,
         rot: Math.random() * Math.PI,
-        vrot: (Math.random() - 0.5) * 8,
+        vrot: (Math.random() - 0.5) * 9,
       });
     }
   }
@@ -600,17 +543,17 @@ export class ArrowBoardEngine {
     const cx = this.boardOriginX + (cell.x + 0.5) * this.cellSize;
     const cy = this.boardOriginY + (cell.y + 0.5) * this.cellSize;
 
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 9; i++) {
       if (this.particles.length >= MAX_PARTICLES) break;
-      const angle = (Math.PI * 2 * i) / 8 + (Math.random() - 0.5) * 0.4;
-      const speed = 60 + Math.random() * 90;
+      const angle = (Math.PI * 2 * i) / 9 + (Math.random() - 0.5) * 0.4;
+      const speed = 65 + Math.random() * 90;
       this.particles.push({
         x: cx,
         y: cy,
         vx: Math.cos(angle) * speed,
         vy: Math.sin(angle) * speed,
-        size: 3 + Math.random() * 2.5,
-        color: '#DC2626',
+        size: 4 + Math.random() * 3,
+        color: '#FF2E93',
         alpha: 0.95,
         life: 0,
         maxLife: 0.28 + Math.random() * 0.14,
@@ -620,10 +563,6 @@ export class ArrowBoardEngine {
     }
   }
 
-  /**
-   * Samples a continuous polyline along the arrow's cells + straight exit ray
-   * over arc-length interval [sStart, sEnd] in grid cell units.
-   */
   private sampleExtendedPolyline(
     cells: Point[],
     dir: Direction,
@@ -665,8 +604,6 @@ export class ArrowBoardEngine {
     const ctx = this.ctx;
     ctx.save();
     ctx.scale(this.dpr, this.dpr);
-
-    // Clear with clean architectural paper canvas
     ctx.clearRect(0, 0, this.widthCss, this.heightCss);
 
     if (!this.level) {
@@ -674,7 +611,6 @@ export class ArrowBoardEngine {
       return;
     }
 
-    // Subtle micro-shake offset on blocked impact
     let shakeX = 0;
     let shakeY = 0;
     if (this.shakeTime > 0) {
@@ -687,16 +623,10 @@ export class ArrowBoardEngine {
     ctx.save();
     ctx.translate(shakeX, shakeY);
 
-    // 1. Draw architectural drafting board plate
     this.drawBoardPlate(ctx);
-
-    // 2. Draw Sightline helper or Hint Tier 2 corridor (underneath arrows)
     this.drawSightlinesAndHintRays(ctx);
-
-    // 3. Draw impact flash cells
     this.drawImpactFlashes(ctx);
 
-    // 4. Draw resting & recoiling arrows
     const spawnElapsed = this.clock - this.boardSpawnTime;
     for (let idx = 0; idx < this.activeArrows.length; idx++) {
       const arrow = this.activeArrows[idx];
@@ -707,40 +637,36 @@ export class ArrowBoardEngine {
       if (blocked) {
         if (blocked.elapsed < blocked.lungeDuration) {
           const t = blocked.elapsed / blocked.lungeDuration;
-          // Fast ease-in lunge
           displacement = blocked.maxLunge * (t * t);
         } else {
           const t =
             (blocked.elapsed - blocked.lungeDuration) / blocked.returnDuration;
-          // Crisp ease-out recoil
           const easeOut = 1 - Math.pow(1 - Math.min(1, t), 3);
           displacement = blocked.maxLunge * (1 - easeOut);
           isErrorTint = t < 0.72;
         }
       }
 
-      // Subtle staggered entrance fade/scale
       const entryDelay = Math.min(0.28, idx * 0.014);
       const entryT = this.reducedMotion
         ? 1
         : Math.max(0, Math.min(1, (spawnElapsed - entryDelay) / 0.22));
       const easedEntry = 1 - Math.pow(1 - entryT, 3);
 
-      const isHovered = this.hoveredArrowId === arrow.id && !this.demoMode;
+      const isHovered = this.hoveredArrowId === arrow.id;
       const isHinted = this.hint !== null && this.hint.arrowId === arrow.id;
 
       this.drawArrow(ctx, arrow, displacement, {
-        opacity: easedEntry * (this.demoMode ? 0.88 : 1),
+        opacity: easedEntry,
         isHovered,
         isHinted,
         isErrorTint,
       });
     }
 
-    // 5. Draw escaping arrows (can fly smoothly outside board plate!)
     for (const anim of this.escaping) {
       this.drawArrow(ctx, anim.arrow, anim.dist, {
-        opacity: anim.opacity * (this.demoMode ? 0.88 : 1),
+        opacity: anim.opacity,
         isHovered: false,
         isHinted: false,
         isErrorTint: false,
@@ -748,8 +674,7 @@ export class ArrowBoardEngine {
       });
     }
 
-    // 6. Draw Hint Tier 1 focus beacon ring on top
-    if (this.hint && !this.demoMode) {
+    if (this.hint) {
       const hintedArrow = this.activeArrows.find(
         (a) => a.id === this.hint!.arrowId
       );
@@ -758,7 +683,6 @@ export class ArrowBoardEngine {
       }
     }
 
-    // 7. Draw exit & impact geometric particles
     this.drawParticles(ctx);
 
     ctx.restore();
@@ -767,33 +691,37 @@ export class ArrowBoardEngine {
 
   private drawBoardPlate(ctx: CanvasRenderingContext2D) {
     if (!this.level) return;
-    const pad = Math.max(14, this.cellSize * 0.34);
+    const pad = Math.max(16, this.cellSize * 0.36);
     const x = this.boardOriginX - pad;
     const y = this.boardOriginY - pad;
     const w = this.level.width * this.cellSize + pad * 2;
     const h = this.level.height * this.cellSize + pad * 2;
-    const radius = Math.min(24, Math.max(14, this.cellSize * 0.34));
+    const radius = Math.min(30, Math.max(18, this.cellSize * 0.42));
 
     ctx.save();
-    // Single-elevation clean architectural board plate
-    ctx.shadowColor = 'rgba(15, 23, 42, 0.065)';
-    ctx.shadowBlur = 28;
-    ctx.shadowOffsetY = 8;
-    ctx.fillStyle = this.demoMode ? 'rgba(255, 255, 255, 0.82)' : '#FFFFFF';
+    // Chunky 3D soft-blue bottom lip matching the glossy Behance card style
+    ctx.fillStyle = 'rgba(175, 224, 255, 0.92)';
+    this.roundRectPath(ctx, x, y + 6, w, h, radius);
+    ctx.fill();
+
+    // Crisp glossy white card face
+    ctx.shadowColor = 'rgba(0, 74, 153, 0.22)';
+    ctx.shadowBlur = 24;
+    ctx.shadowOffsetY = 10;
+    ctx.fillStyle = '#FFFFFF';
     this.roundRectPath(ctx, x, y, w, h, radius);
     ctx.fill();
 
-    // Crisp 1px drafting border
     ctx.shadowColor = 'transparent';
-    ctx.lineWidth = 1;
-    ctx.strokeStyle = this.demoMode ? 'rgba(203, 213, 225, 0.65)' : '#DDE3EC';
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
     ctx.stroke();
 
-    // Subtle drafted cell grid dots (and faint crosshair lines when Sightline mode is active)
-    const dotRadius = Math.max(1.5, Math.min(2.4, this.cellSize * 0.04));
+    // Soft lavender-blue dot matrix matching Screenshot 8 "Arrow Out"
+    const dotRadius = Math.max(2, Math.min(3.2, this.cellSize * 0.055));
 
-    if (this.showSightline && !this.demoMode) {
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.17)';
+    if (this.showSightline) {
+      ctx.strokeStyle = 'rgba(139, 92, 246, 0.14)';
       ctx.lineWidth = 1;
       for (let gx = 0; gx <= this.level.width; gx++) {
         const px = this.boardOriginX + gx * this.cellSize;
@@ -816,7 +744,7 @@ export class ArrowBoardEngine {
         if (!this.level.mask[gy][gx]) continue;
         const cx = this.boardOriginX + (gx + 0.5) * this.cellSize;
         const cy = this.boardOriginY + (gy + 0.5) * this.cellSize;
-        ctx.fillStyle = '#CBD5E1';
+        ctx.fillStyle = '#D7E2FA';
         ctx.beginPath();
         ctx.arc(cx, cy, dotRadius, 0, Math.PI * 2);
         ctx.fill();
@@ -827,21 +755,19 @@ export class ArrowBoardEngine {
   }
 
   private drawSightlinesAndHintRays(ctx: CanvasRenderingContext2D) {
-    if (!this.level || this.demoMode) return;
+    if (!this.level) return;
 
-    // 1. Neutral Drafting Sightline on hovered arrow when toggled ON
     if (this.showSightline && this.hoveredArrowId !== null) {
       const arrow = this.activeArrows.find((a) => a.id === this.hoveredArrowId);
       if (arrow) {
-        this.drawRayLine(ctx, arrow, 'rgba(37, 99, 235, 0.32)', false);
+        this.drawRayLine(ctx, arrow, 'rgba(107, 61, 245, 0.36)', false);
       }
     }
 
-    // 2. Tier 2 Hint: unmistakable emerald exit corridor
     if (this.hint && this.hint.tier === 2) {
       const arrow = this.activeArrows.find((a) => a.id === this.hint!.arrowId);
       if (arrow) {
-        this.drawRayLine(ctx, arrow, '#059669', true);
+        this.drawRayLine(ctx, arrow, '#00C46A', true);
       }
     }
   }
@@ -877,29 +803,26 @@ export class ArrowBoardEngine {
 
     ctx.save();
     if (isHintCorridor) {
-      // Soft emerald corridor band
-      ctx.strokeStyle = 'rgba(5, 150, 105, 0.14)';
-      ctx.lineWidth = this.cellSize * 0.44;
+      ctx.strokeStyle = 'rgba(0, 196, 106, 0.16)';
+      ctx.lineWidth = this.cellSize * 0.46;
       ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(startX, startY);
       ctx.lineTo(endX, endY);
       ctx.stroke();
 
-      // Animated dashed exit guide
       ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(2.5, this.cellSize * 0.065);
+      ctx.lineWidth = Math.max(3, this.cellSize * 0.075);
       ctx.setLineDash([8, 7]);
-      ctx.lineDashOffset = -this.clock * 38;
+      ctx.lineDashOffset = -this.clock * 42;
       ctx.beginPath();
       ctx.moveTo(startX, startY);
       ctx.lineTo(endX, endY);
       ctx.stroke();
 
-      // Crisp exit chevron at board edge
       ctx.setLineDash([]);
       const angle = Math.atan2(arrow.dir.dy, arrow.dir.dx);
-      const chevSize = Math.max(7, this.cellSize * 0.16);
+      const chevSize = Math.max(8, this.cellSize * 0.18);
       ctx.translate(endX, endY);
       ctx.rotate(angle);
       ctx.beginPath();
@@ -909,7 +832,7 @@ export class ArrowBoardEngine {
       ctx.stroke();
     } else {
       ctx.strokeStyle = color;
-      ctx.lineWidth = Math.max(1.75, this.cellSize * 0.045);
+      ctx.lineWidth = Math.max(2, this.cellSize * 0.05);
       ctx.setLineDash([5, 6]);
       ctx.beginPath();
       ctx.moveTo(startX, startY);
@@ -925,16 +848,16 @@ export class ArrowBoardEngine {
       const alpha = (1 - t) * (1 - t);
       const cx = this.boardOriginX + (flash.cell.x + 0.5) * this.cellSize;
       const cy = this.boardOriginY + (flash.cell.y + 0.5) * this.cellSize;
-      const radius = this.cellSize * (0.28 + t * 0.34);
+      const radius = this.cellSize * (0.28 + t * 0.36);
 
       ctx.save();
-      ctx.fillStyle = `rgba(220, 38, 38, ${alpha * 0.24})`;
+      ctx.fillStyle = `rgba(255, 46, 147, ${alpha * 0.25})`;
       ctx.beginPath();
-      ctx.arc(cx, cy, this.cellSize * 0.44, 0, Math.PI * 2);
+      ctx.arc(cx, cy, this.cellSize * 0.45, 0, Math.PI * 2);
       ctx.fill();
 
-      ctx.strokeStyle = `rgba(220, 38, 38, ${alpha * 0.85})`;
-      ctx.lineWidth = Math.max(2, this.cellSize * 0.06);
+      ctx.strokeStyle = `rgba(255, 46, 147, ${alpha * 0.9})`;
+      ctx.lineWidth = Math.max(2.5, this.cellSize * 0.065);
       ctx.beginPath();
       ctx.arc(cx, cy, radius, 0, Math.PI * 2);
       ctx.stroke();
@@ -974,23 +897,22 @@ export class ArrowBoardEngine {
       y: this.boardOriginY + p.y * this.cellSize,
     }));
 
-    const strokeW = Math.max(4.5, this.cellSize * 0.19);
+    const strokeW = Math.max(5.5, this.cellSize * 0.21);
     const ink = style.isErrorTint
-      ? '#DC2626'
+      ? '#FF2E93'
       : style.isHinted
-      ? '#D97706'
-      : this.getArrowInk(arrow);
+      ? '#FFB800'
+      : this.getArrowColor(arrow);
 
     ctx.save();
     ctx.globalAlpha = style.opacity;
 
-    // Hover / Hint glow under-stroke for unmistakable tactile affordance
     if (style.isHovered || style.isHinted) {
       ctx.save();
       ctx.strokeStyle = style.isHinted
-        ? 'rgba(217, 119, 6, 0.22)'
-        : 'rgba(37, 99, 235, 0.16)';
-      ctx.lineWidth = strokeW + Math.max(8, this.cellSize * 0.22);
+        ? 'rgba(255, 196, 0, 0.34)'
+        : 'rgba(0, 204, 245, 0.25)';
+      ctx.lineWidth = strokeW + Math.max(9, this.cellSize * 0.24);
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -1002,28 +924,26 @@ export class ArrowBoardEngine {
       ctx.restore();
     }
 
-    // Contact shadow
+    // Soft playful drop shadow
     ctx.shadowColor = style.isHovered
-      ? 'rgba(15, 23, 42, 0.22)'
-      : 'rgba(15, 23, 42, 0.11)';
-    ctx.shadowBlur = style.isHovered ? 12 : 5;
-    ctx.shadowOffsetY = style.isHovered ? 4 : 2;
+      ? 'rgba(74, 28, 136, 0.28)'
+      : 'rgba(74, 28, 136, 0.15)';
+    ctx.shadowBlur = style.isHovered ? 12 : 6;
+    ctx.shadowOffsetY = style.isHovered ? 4 : 2.5;
 
-    // Draw continuous rounded arrow body
     ctx.strokeStyle = ink;
     ctx.lineWidth = style.isHovered ? strokeW * 1.12 : strokeW;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
 
-    // Stop spine slightly behind the arrowhead tip so the crisp triangular point doesn't get blunted
     const lastIdx = pts.length - 1;
     const tip = pts[lastIdx];
     const prev = pts[lastIdx - 1];
     const segAngle = Math.atan2(tip.y - prev.y, tip.x - prev.x);
-    const headLen = Math.max(10, this.cellSize * 0.34);
-    const headHalfW = Math.max(7.5, this.cellSize * 0.24);
-    const spineEndX = tip.x - Math.cos(segAngle) * (headLen * 0.45);
-    const spineEndY = tip.y - Math.sin(segAngle) * (headLen * 0.45);
+    const headLen = Math.max(11, this.cellSize * 0.36);
+    const headHalfW = Math.max(8, this.cellSize * 0.26);
+    const spineEndX = tip.x - Math.cos(segAngle) * (headLen * 0.42);
+    const spineEndY = tip.y - Math.sin(segAngle) * (headLen * 0.42);
 
     ctx.beginPath();
     ctx.moveTo(pts[0].x, pts[0].y);
@@ -1033,26 +953,92 @@ export class ArrowBoardEngine {
     ctx.lineTo(spineEndX, spineEndY);
     ctx.stroke();
 
-    // Draw crisp geometric dart arrowhead at tip
-    ctx.save();
-    ctx.translate(tip.x, tip.y);
-    ctx.rotate(segAngle);
-    ctx.fillStyle = ink;
-    ctx.beginPath();
-    ctx.moveTo(headLen * 0.42, 0); // crisp forward tip
-    ctx.lineTo(-headLen * 0.62, -headHalfW);
-    ctx.lineTo(-headLen * 0.38, 0); // subtle architectural dart notch
-    ctx.lineTo(-headLen * 0.62, headHalfW);
-    ctx.closePath();
-    ctx.fill();
-    ctx.restore();
-
-    // Subtle crisp tail dot for visual anchor
+    // Subtle candy specular inner highlight along spine
     ctx.shadowColor = 'transparent';
-    ctx.fillStyle = '#FFFFFF';
-    ctx.globalAlpha = style.opacity * 0.45;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.lineWidth = Math.max(1.8, strokeW * 0.26);
     ctx.beginPath();
-    ctx.arc(pts[0].x, pts[0].y, Math.max(1.5, strokeW * 0.22), 0, Math.PI * 2);
+    ctx.moveTo(pts[0].x, pts[0].y - strokeW * 0.14);
+    for (let i = 1; i < lastIdx; i++) {
+      ctx.lineTo(pts[i].x, pts[i].y - strokeW * 0.14);
+    }
+    ctx.lineTo(spineEndX, spineEndY - strokeW * 0.14);
+    ctx.stroke();
+
+    if (this.gameMode === 'bird_escape') {
+      // Bird Escape mode: cute round bird head + beak + eyes + fluttering wings!
+      ctx.save();
+      ctx.translate(tip.x, tip.y);
+      ctx.rotate(segAngle);
+      const r = Math.max(8.5, this.cellSize * 0.24);
+      const wingFlap = style.isEscaping ? Math.sin(this.clock * 32) * 0.45 : 0;
+
+      // Tiny fluttering wings on sides
+      ctx.fillStyle = ink;
+      ctx.save();
+      ctx.rotate(-0.35 + wingFlap);
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.35, -r * 0.85, r * 0.55, r * 0.3, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      ctx.save();
+      ctx.rotate(0.35 - wingFlap);
+      ctx.beginPath();
+      ctx.ellipse(-r * 0.35, r * 0.85, r * 0.55, r * 0.3, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Golden orange beak pointing in escape direction
+      ctx.fillStyle = '#FF9F1C';
+      ctx.beginPath();
+      ctx.moveTo(r * 1.48, 0);
+      ctx.lineTo(r * 0.62, -r * 0.45);
+      ctx.lineTo(r * 0.62, r * 0.45);
+      ctx.closePath();
+      ctx.fill();
+
+      // Plump bird head
+      ctx.fillStyle = ink;
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Cute bright white eyes + dark pupils
+      ctx.fillStyle = '#FFFFFF';
+      ctx.beginPath();
+      ctx.arc(r * 0.25, -r * 0.36, r * 0.28, 0, Math.PI * 2);
+      ctx.arc(r * 0.25, r * 0.36, r * 0.28, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#1E1B4B';
+      ctx.beginPath();
+      ctx.arc(r * 0.34, -r * 0.36, r * 0.14, 0, Math.PI * 2);
+      ctx.arc(r * 0.34, r * 0.36, r * 0.14, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.restore();
+    } else {
+      // Classic Arrow Out crisp glossy chevron-dart head
+      ctx.save();
+      ctx.translate(tip.x, tip.y);
+      ctx.rotate(segAngle);
+      ctx.fillStyle = ink;
+      ctx.beginPath();
+      ctx.moveTo(headLen * 0.46, 0);
+      ctx.lineTo(-headLen * 0.62, -headHalfW);
+      ctx.lineTo(-headLen * 0.35, 0);
+      ctx.lineTo(-headLen * 0.62, headHalfW);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Tail cap highlight dot
+    ctx.fillStyle = '#FFFFFF';
+    ctx.globalAlpha = style.opacity * 0.55;
+    ctx.beginPath();
+    ctx.arc(pts[0].x, pts[0].y, Math.max(1.8, strokeW * 0.22), 0, Math.PI * 2);
     ctx.fill();
 
     ctx.restore();
@@ -1062,13 +1048,13 @@ export class ArrowBoardEngine {
     const head = arrow.cells[arrow.cells.length - 1];
     const cx = this.boardOriginX + (head.x + 0.5) * this.cellSize;
     const cy = this.boardOriginY + (head.y + 0.5) * this.cellSize;
-    const pulse = (this.clock * 1.4) % 1;
-    const radius = this.cellSize * (0.34 + pulse * 0.44);
-    const alpha = (1 - pulse) * 0.78;
+    const pulse = (this.clock * 1.45) % 1;
+    const radius = this.cellSize * (0.34 + pulse * 0.46);
+    const alpha = (1 - pulse) * 0.85;
 
     ctx.save();
-    ctx.strokeStyle = `rgba(217, 119, 6, ${alpha})`;
-    ctx.lineWidth = Math.max(2, this.cellSize * 0.055);
+    ctx.strokeStyle = `rgba(255, 184, 0, ${alpha})`;
+    ctx.lineWidth = Math.max(2.5, this.cellSize * 0.065);
     ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.stroke();
@@ -1084,7 +1070,9 @@ export class ArrowBoardEngine {
       ctx.translate(p.x, p.y);
       ctx.rotate(p.rot);
       ctx.fillStyle = p.color;
-      ctx.fillRect(-p.size / 2, -p.size / 2, p.size, p.size);
+      ctx.beginPath();
+      ctx.roundRect(-p.size / 2, -p.size / 2, p.size, p.size, 2);
+      ctx.fill();
       ctx.restore();
     }
     ctx.restore();

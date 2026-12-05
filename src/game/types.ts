@@ -53,25 +53,138 @@ export interface LevelConfig {
 export interface LevelData {
   levelNumber: number;
   name: string;
-  chapter: ChapterName | 'Endless';
+  chapter: ChapterName | 'Endless' | 'Daily Challenge';
   width: number;
   height: number;
   /** Valid playable cells for visual dot-grid rendering */
   mask: boolean[][];
   arrows: ArrowData[];
   isEndless?: boolean;
+  isDaily?: boolean;
   endlessSize?: 'small' | 'medium' | 'large';
 }
 
-export type GameState =
-  | 'TITLE_MENU'
+export type ScreenId =
+  | 'HOME'
+  | 'JOURNEY'
+  | 'MODE_SELECT'
   | 'PLAYING'
-  | 'PAUSED'
-  | 'LEVEL_SELECT'
-  | 'VICTORY'
-  | 'GAME_OVER';
+  | 'THEMES'
+  | 'PROFILE'
+  | 'LEADERBOARD'
+  | 'ADMIN';
 
-export type InkMode = 'swiss' | 'monochrome';
+export interface LeaderboardEntry {
+  uid: string;
+  playerName: string;
+  avatarId: AvatarId;
+  highestLevel: number;
+  totalStars: number;
+  levelsCompleted: number;
+}
+
+export interface AppConfig {
+  dailyChallengeEnabled: boolean;
+  dailyRewardsEnabled: boolean;
+  leaderboardEnabled: boolean;
+  themesShopEnabled: boolean;
+  birdModeEnabled: boolean;
+  rateUsEnabled: boolean;
+  infiniteLevelsEnabled: boolean;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  announcementBanner: string;
+  adsEnabled: boolean;
+  forceTestAds: boolean;
+  bannerAdsEnabled: boolean;
+  interstitialEnabled: boolean;
+  interstitialEveryNLevels: number;
+  rewardedAdsEnabled: boolean;
+  rewardedCoinsAmount: number;
+  levelWinCoins: number;
+  dailyChallengeCoins: number;
+  chestBonusCoins: number;
+  lifeRefillCost: number;
+  privacyPolicyTitle: string;
+  privacyPolicyContent: string;
+  termsTitle: string;
+  termsContent: string;
+  supportEmail: string;
+}
+
+export interface ServerAdConfig {
+  mode: 'live' | 'test';
+  provider: 'admob' | 'adsense' | 'custom';
+  configured: {
+    appId: boolean;
+    banner: boolean;
+    interstitial: boolean;
+    rewarded: boolean;
+  };
+  units: {
+    appId: string;
+    banner: string;
+    interstitial: string;
+    rewarded: string;
+  };
+  masked: {
+    appId: string;
+    banner: string;
+    interstitial: string;
+    rewarded: string;
+  };
+}
+
+export interface AdminPlayerRecord {
+  uid: string;
+  playerName: string;
+  avatarId: AvatarId;
+  highestUnlocked: number;
+  totalStars: number;
+  levelsCompleted: number;
+  coins: number;
+  endlessSolved: number;
+  gameMode: GameMode;
+}
+
+export interface AdminRoleRecord {
+  uid: string;
+  label: string;
+  grantedBy: string;
+}
+
+export type ModalId =
+  | null
+  | 'PAUSED'
+  | 'VICTORY'
+  | 'OUT_OF_LIVES'
+  | 'DAILY_REWARD'
+  | 'SETTINGS'
+  | 'REWARDS'
+  | 'RATE_US'
+  | 'LEGAL';
+
+export type GameMode = 'arrow_out' | 'bird_escape';
+
+export type ArrowThemeId = 'behance' | 'candy' | 'sunset' | 'lagoon' | 'ink';
+export type BgThemeId = 'classic' | 'berry' | 'lagoon' | 'twilight';
+export type MascotSkinId =
+  | 'cyan'
+  | 'cool_lime'
+  | 'star_purple'
+  | 'rainbow'
+  | 'heart_pink'
+  | 'golden';
+
+export type AvatarId =
+  | 'girl_teal'
+  | 'boy_headphones'
+  | 'black_cat'
+  | 'boy_purple'
+  | 'cute_robot'
+  | 'happy_fox'
+  | 'snow_owl'
+  | 'astronaut';
 
 export interface HintState {
   arrowId: number;
@@ -89,9 +202,24 @@ export interface SavedProgress {
   highestUnlocked: number;
   levels: Record<number, LevelProgress>;
   endlessSolved: number;
-  inkMode: InkMode;
-  muted: boolean;
+  coins: number;
+  chestProgress: number; // 0..5
+  dailyRewardDay: number; // 1..7
+  lastDailyClaimDate: string | null; // YYYY-MM-DD
+  lastDailyChallengeDate: string | null; // YYYY-MM-DD
+  playerName: string;
+  avatarId: AvatarId;
+  mascotSkin: MascotSkinId;
+  unlockedSkins: MascotSkinId[];
+  arrowTheme: ArrowThemeId;
+  bgTheme: BgThemeId;
+  gameMode: GameMode;
+  soundEnabled: boolean;
+  musicEnabled: boolean;
+  vibrationEnabled: boolean;
+  testAdsEnabled: boolean;
   showSightline: boolean;
+  hasRated: boolean;
 }
 
 export interface MoveRecord {
