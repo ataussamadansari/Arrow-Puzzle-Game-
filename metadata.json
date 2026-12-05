@@ -1,0 +1,6 @@
+{
+  "name": "Arrow Escape",
+  "description": "A tactile spatial-logic puzzle game where interlocking arrows unspool and escape the grid in the right sequence without colliding.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
