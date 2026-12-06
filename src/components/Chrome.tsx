@@ -102,9 +102,9 @@ export const SettingsCircleButton: React.FC<{ onClick: () => void }> = ({ onClic
     type="button"
     onClick={onClick}
     aria-label="Settings"
-    className="btn-circle-glossy inline-flex h-11 w-11 items-center justify-center rounded-full text-[#0284C7] hover:scale-105"
+    className="btn-circle-glossy inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[#0284C7] hover:scale-105 sm:h-11 sm:w-11"
   >
-    <Settings className="h-6 w-6 stroke-[2.5]" />
+    <Settings className="h-5 w-5 stroke-[2.5] sm:h-6 sm:w-6" />
   </button>
 );
 
@@ -120,14 +120,14 @@ export const CoinPill: React.FC<{ coins: number; onAddCoins: () => void }> = ({
     type="button"
     onClick={onAddCoins}
     aria-label={`${coins} coins. Tap to earn bonus coins`}
-    className="inline-flex h-10 items-center gap-2 rounded-full border-2 border-white bg-gradient-to-b from-white to-[#EAF4FF] pl-1.5 pr-1.5 shadow-[0_4px_0_rgba(12,118,200,0.22),0_6px_14px_rgba(0,68,140,0.18)] transition-transform hover:scale-[1.03] active:scale-[0.98]"
+    className="inline-flex h-9 shrink-0 items-center gap-1 rounded-full border-2 border-white bg-gradient-to-b from-white to-[#EAF4FF] pl-1 pr-1 shadow-[0_4px_0_rgba(12,118,200,0.22),0_6px_14px_rgba(0,68,140,0.18)] transition-transform hover:scale-[1.03] active:scale-[0.98] sm:h-10 sm:gap-2 sm:pl-1.5 sm:pr-1.5"
   >
-    <GoldCoin size={26} />
-    <span className="font-display font-mono-num min-w-[44px] text-center text-base font-bold text-[#3B1872]">
+    <GoldCoin size={22} className="shrink-0 sm:h-[26px] sm:w-[26px]" />
+    <span className="font-display font-mono-num min-w-[34px] text-center text-sm font-bold text-[#3B1872] sm:min-w-[44px] sm:text-base">
       {coins.toLocaleString()}
     </span>
-    <span className="inline-flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-[#45F59A] to-[#00B85C] text-white shadow-[inset_0_2px_1px_rgba(255,255,255,0.6),0_2px_0_#008A44]">
-      <Plus className="h-4 w-4 stroke-[3.5]" />
+    <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-gradient-to-b from-[#45F59A] to-[#00B85C] text-white shadow-[inset_0_2px_1px_rgba(255,255,255,0.6),0_2px_0_#008A44] sm:h-7 sm:w-7">
+      <Plus className="h-3.5 w-3.5 stroke-[3.5] sm:h-4 sm:w-4" />
     </span>
   </button>
 );

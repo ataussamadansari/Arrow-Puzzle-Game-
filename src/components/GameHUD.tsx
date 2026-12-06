@@ -7,11 +7,13 @@ import {
   Maximize2,
   RotateCcw,
   Shield,
+  Skull,
   Undo2,
   Zap,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { BOARD_SHAPE_LABELS } from '../game/generator';
 import { getStreakBonusInfo } from '../game/streak';
 import { GameMode, HintState, LevelData } from '../game/types';
 import { BackCircleButton, CoinPill, PauseCircleButton } from './Chrome';
@@ -78,35 +80,47 @@ export const GameHUD: React.FC<GameHUDProps> = ({
   const clearedCount = totalCount - remainingCount;
   const streakInfo = getStreakBonusInfo(winStreak);
   const isSuperBoss = level.bossTier === 'super';
+  const isExtreme = level.difficulty === 'extreme';
+  const isHard = level.difficulty === 'hard';
+  const shapeLabel =
+    level.shape && level.shape !== 'square'
+      ? BOARD_SHAPE_LABELS[level.shape]
+      : null;
 
   return (
     <div className="pointer-events-none fixed inset-0 z-20 flex flex-col justify-between p-2.5 sm:p-5">
       {/* Top Perimeter Casual HUD Bar */}
       <div className="mx-auto flex w-full max-w-4xl items-center justify-between gap-2">
-        {/* Left: Back Button + Level Label (+ Boss Badge) */}
+        {/* Left: Back Button + Level Label (+ Boss / Hard / Shape Badge) */}
         <div className="pointer-events-auto flex items-center gap-2">
-          <BackCircleButton onClick={onBack} label="Back to Journey" />
+          <BackCircleButton onClick={onBack} label="Back" />
           <div
             className={`flex flex-col rounded-2xl border-2 px-3 py-1 shadow-[0_4px_0_rgba(12,118,200,0.2)] sm:px-3.5 ${
               isSuperBoss
                 ? 'border-[#F59E0B] bg-gradient-to-b from-[#FFFBEB] to-[#FEF3C7]'
+                : isExtreme
+                ? 'border-[#F43F5E] bg-gradient-to-b from-[#FFF1F2] to-[#FFE4E6]'
                 : level.isBoss
                 ? 'border-[#FB7185] bg-gradient-to-b from-[#FFF1F2] to-[#FFE4E6]'
+                : isHard
+                ? 'border-[#A78BFA] bg-gradient-to-b from-[#F5F3FF] to-[#EDE9FE]'
                 : 'border-white/85 bg-white/95'
             }`}
           >
             <div className="flex items-center gap-1.5">
-              <span className="font-display text-sm font-extrabold leading-tight text-[#4A1C88] whitespace-nowrap">
-                {level.isDaily
+              <span className="font-display max-w-[130px] truncate text-sm font-extrabold leading-tight text-[#4A1C88] sm:max-w-none">
+                {level.isHardShaped
+                  ? level.name
+                  : level.isDaily
                   ? 'Daily Challenge'
                   : level.isEndless
                   ? level.name
                   : `Level ${level.levelNumber}`}
                 {gameMode === 'bird_escape' ? ' · Birds' : ''}
               </span>
-              {level.isBoss && (
+              {level.isBoss ? (
                 <span
-                  className={`inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase text-white shadow-xs ${
+                  className={`inline-flex shrink-0 items-center gap-0.5 rounded-full px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase text-white shadow-xs ${
                     isSuperBoss
                       ? 'bg-gradient-to-r from-[#D97706] to-[#DC2626]'
                       : 'bg-[#E11D48]'
@@ -115,10 +129,21 @@ export const GameHUD: React.FC<GameHUDProps> = ({
                   <Crown className="h-2.5 w-2.5 fill-[#FDE047] text-[#FDE047]" />
                   <span>{isSuperBoss ? 'Super' : 'Boss'}</span>
                 </span>
-              )}
+              ) : isExtreme ? (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-gradient-to-r from-[#E11D48] to-[#991B1B] px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase text-white shadow-xs">
+                  <Skull className="h-2.5 w-2.5 text-[#FDE047]" />
+                  <span>Extreme</span>
+                </span>
+              ) : isHard ? (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-gradient-to-r from-[#7C3AED] to-[#6D28D9] px-1.5 py-0.5 font-display text-[9px] font-extrabold uppercase text-white shadow-xs">
+                  <Flame className="h-2.5 w-2.5 fill-[#FDE047] text-[#FDE047]" />
+                  <span>Hard</span>
+                </span>
+              ) : null}
             </div>
             <span className="font-mono-num text-[11px] font-bold text-[#0284C7]">
               {clearedCount}/{totalCount} cleared
+              {shapeLabel && !level.isHardShaped ? ` · ${shapeLabel}` : ''}
             </span>
           </div>
           {winStreak >= 2 && (

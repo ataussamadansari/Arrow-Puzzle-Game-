@@ -494,14 +494,14 @@ export const ArrowMascot: React.FC<{
 /* -------------------------------------------------------------------------- */
 
 export const HomeHeroCenterpiece: React.FC<{ skin: MascotSkinId }> = ({ skin }) => (
-  <div className="relative flex h-[200px] w-[240px] items-center justify-center sm:h-[224px] sm:w-[270px]">
+  <div className="relative flex h-[168px] w-[220px] shrink-0 items-center justify-center sm:h-[206px] sm:w-[258px]">
     {/* Isometric 4-tile white puzzle platform */}
     <svg
-      width="230"
-      height="120"
+      width="210"
+      height="108"
       viewBox="0 0 240 128"
       fill="none"
-      className="absolute bottom-0"
+      className="absolute bottom-0 sm:h-[120px] sm:w-[230px]"
       aria-hidden="true"
     >
       {/* Shadow */}

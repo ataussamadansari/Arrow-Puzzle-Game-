@@ -1077,6 +1077,12 @@ export const ProfileScreen: React.FC<ProfileScreenProps> = ({
   const [editingName, setEditingName] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
 
+  React.useEffect(() => {
+    setName(progress.playerName);
+    setAvatarId(progress.avatarId);
+    setEditingName(false);
+  }, [user?.uid, progress.playerName, progress.avatarId]);
+
   return (
     <div className="relative z-10 flex h-full w-full flex-col items-center overflow-y-auto no-scrollbar px-4 pb-6 pt-4">
       {/* Top Bar */}

@@ -1,6 +1,9 @@
 import React, { useEffect, useRef } from 'react';
-import { Crown, Lock, Play, Trophy } from 'lucide-react';
-import { LEVEL_CONFIGS } from '../game/generator';
+import { Crown, Flame, Lock, Play, Trophy } from 'lucide-react';
+import {
+  BOARD_SHAPE_LABELS,
+  getCampaignLevelMeta,
+} from '../game/generator';
 import { getBossTierForLevel } from '../game/streak';
 import { SavedProgress } from '../game/types';
 import { BackCircleButton, PinkRibbon } from './Chrome';
@@ -43,10 +46,12 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
   const nodes = levelNumbers.map((levelNum, idx) => {
     const xPct = X_PATTERN[(levelNum - 1) % X_PATTERN.length];
     const yPx = totalHeight - 84 - idx * stepY;
-    const preset = LEVEL_CONFIGS[levelNum - 1];
+    const meta = getCampaignLevelMeta(levelNum);
     return {
       levelNumber: levelNum,
-      name: preset ? preset.name : `Stage ${levelNum}`,
+      name: meta.name,
+      shape: meta.shape,
+      difficulty: meta.difficulty,
       xPct,
       yPx,
     };
@@ -129,7 +134,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
           </svg>
 
           {/* Interactive 3D Level Pedestals */}
-          {nodes.map(({ levelNumber, name, xPct, yPx }) => {
+          {nodes.map(({ levelNumber, name, shape, difficulty, xPct, yPx }) => {
             const rec = progress.levels[levelNumber];
             const isCompleted = Boolean(rec?.completed);
             const isCurrent = levelNumber === currentLevel;
@@ -139,6 +144,8 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
             const bossTier = getBossTierForLevel(levelNumber);
             const isBoss = bossTier !== null;
             const isSuperBoss = bossTier === 'super';
+            const isExtreme = difficulty === 'extreme';
+            const isHard = difficulty === 'hard';
 
             const discClasses = isLocked
               ? isBoss
@@ -146,8 +153,10 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
                 : 'from-[#D6DDE6] via-[#B4C0CE] to-[#94A3B8] border-[#7D8C9E]'
               : isSuperBoss && !isCompleted
               ? 'from-[#FDE047] via-[#F59E0B] to-[#B45309] border-[#78350F]'
-              : isBoss && !isCompleted
+              : (isBoss || isExtreme) && !isCompleted
               ? 'from-[#FB7185] via-[#E11D48] to-[#9F1239] border-[#881337]'
+              : isHard && !isCompleted
+              ? 'from-[#C084FC] via-[#9333EA] to-[#6B21A8] border-[#581C87]'
               : isCurrent && !isCompleted
               ? 'from-[#FFF04A] via-[#FFCA00] to-[#F59200] border-[#D97706]'
               : isCompleted
@@ -170,7 +179,7 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
                   top: `${yPx}px`,
                   transform: 'translate(-50%, -50%)',
                 }}
-                aria-label={`Level ${levelNumber}${isSuperBoss ? ' Super Boss' : isBoss ? ' Boss' : ''}: ${name}${
+                aria-label={`Level ${levelNumber}${isSuperBoss ? ' Super Boss' : isBoss ? ' Boss' : isExtreme ? ' Extreme' : isHard ? ' Hard' : ''}: ${name} (${BOARD_SHAPE_LABELS[shape]})${
                   isLocked
                     ? ' (Locked)'
                     : isCompleted
@@ -181,8 +190,8 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
                   isLocked ? 'cursor-not-allowed opacity-95' : 'cursor-pointer'
                 }`}
               >
-                {/* Boss / Super Boss Crown Tag */}
-                {isBoss && (
+                {/* Boss / Hard / Extreme Tag */}
+                {isBoss ? (
                   <span
                     className={`relative z-20 -mb-2.5 inline-flex items-center gap-1 rounded-full border-2 border-white px-2.5 py-0.5 font-display text-[10px] font-extrabold uppercase tracking-wide text-white shadow-md ${
                       isSuperBoss
@@ -193,7 +202,24 @@ export const JourneyScreen: React.FC<JourneyScreenProps> = ({
                     <Crown className="h-3 w-3 fill-[#FDE047] text-[#FDE047]" />
                     <span>{isSuperBoss ? 'Super Boss' : 'Boss'}</span>
                   </span>
-                )}
+                ) : isHard || isExtreme ? (
+                  <span
+                    className={`relative z-20 -mb-2.5 inline-flex items-center gap-0.5 rounded-full border-2 border-white px-2 py-0.5 font-display text-[9px] font-extrabold uppercase tracking-wide text-white shadow-md ${
+                      isExtreme
+                        ? 'bg-gradient-to-r from-[#E11D48] to-[#991B1B]'
+                        : 'bg-gradient-to-r from-[#7C3AED] to-[#5B21B6]'
+                    }`}
+                  >
+                    <Flame className="h-2.5 w-2.5 fill-[#FDE047] text-[#FDE047]" />
+                    <span>
+                      {isExtreme ? 'Extreme' : 'Hard'} · {BOARD_SHAPE_LABELS[shape]}
+                    </span>
+                  </span>
+                ) : shape !== 'square' ? (
+                  <span className="relative z-20 -mb-2 rounded-full border border-white/90 bg-[#0284C7]/90 px-2 py-0.5 font-display text-[9px] font-extrabold text-white shadow-xs">
+                    {BOARD_SHAPE_LABELS[shape]}
+                  </span>
+                ) : null}
 
                 {/* White 3D Rim Pedestal (z-0 so stars cleanly sit in front with z-10!) */}
                 <div

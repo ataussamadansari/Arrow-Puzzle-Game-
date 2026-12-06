@@ -17,6 +17,11 @@ import {
   SettingsModal,
   VictoryModal,
 } from './components/GameModals';
+import {
+  HardShapedScreen,
+  loadCompletedShapedIds,
+  saveCompletedShapedIds,
+} from './components/HardShapedScreen';
 import { HomeScreen } from './components/HomeScreen';
 import { JourneyScreen } from './components/JourneyScreen';
 import {
@@ -26,14 +31,11 @@ import {
 } from './components/LaunchOverlays';
 import { LeaderboardScreen } from './components/LeaderboardScreen';
 import { MissionsModal } from './components/MissionsModal';
-import { ModeSelectScreen } from './components/ModeSelectScreen';
 import { ShareCardModal } from './components/ShareCardModal';
 import { AD_FREE_24H_COIN_COST, StoreModal } from './components/StoreModal';
 import {
   FALLBACK_SERVER_AD_CONFIG,
-  TestAdConfig,
-  TestAdOverlay,
-  TestBannerAd,
+  GoogleWebBannerAd,
 } from './components/TestAdOverlay';
 import { ProfileScreen, ThemesScreen } from './components/ThemesAndProfile';
 import {
@@ -61,18 +63,29 @@ import {
   initNativeMobileShell,
   isNativeApp,
   openNativePrivacyOptions,
+  preloadNativeInterstitialAd,
+  preloadNativeRewardedAd,
   requestNativeAdConsent,
   showNativeBannerAd,
   showNativeInterstitialAd,
   showNativeRewardedAd,
+  subscribeNativeBannerHeight,
   triggerNativeHaptic,
 } from './native/capacitorBridge';
+import {
+  initGoogleWebAds,
+  showGoogleWebInterstitial,
+  showGoogleWebRewardedAd,
+} from './services/googleWebAds';
 import { soundEngine } from './game/audio';
 import {
   findBlocker,
   generateDailyChallengeLevel,
   generateEndlessLevel,
+  generateHardShapedLevel,
   getCampaignLevel,
+  HARD_SHAPED_CHALLENGES,
+  HARD_SHAPED_REWARD,
   pickBestHintArrow,
 } from './game/generator';
 import {
@@ -113,6 +126,7 @@ import {
 import {
   AppConfig,
   ArrowData,
+  BoardShape,
   AvatarId,
   GameMode,
   HintState,
@@ -126,8 +140,20 @@ import {
 } from './game/types';
 
 const STORAGE_KEY = 'arrow_escape_arcade_v2';
+const OWNER_UID_STORAGE_KEY = 'arrow_escape_owner_uid_v1';
+const ISOLATION_MIGRATION_KEY = 'arrow_escape_account_isolation_v1';
 const AD_CONSENT_STORAGE_KEY = 'arrow_escape_ad_consent_v1';
 const TUTORIAL_STORAGE_KEY = 'arrow_escape_tutorial_v1';
+const ACCOUNT_LOCAL_KEYS = [
+  STORAGE_KEY,
+  OWNER_UID_STORAGE_KEY,
+  TUTORIAL_STORAGE_KEY,
+  'arrow_escape_missions_v1',
+  'arrow_escape_streak_v1',
+  'arrow_escape_premium_themes_v1',
+  'arrow_escape_freemium_shop_v1',
+  'arrow_escape_hard_shaped_v1',
+];
 const MAX_HEARTS = 3;
 const AD_FREE_DURATION_MS = 60 * 60 * 1000; // 1 hour ad-free per Rewarded Ad
 const AD_FREE_24H_DURATION_MS = 24 * 60 * 60 * 1000; // 24 hours ad-free via coins
@@ -262,6 +288,48 @@ function mergeLocalAndCloudProgress(
   };
 }
 
+/**
+ * Hydrates a signed-in user's account strictly from their own Firestore cloud doc
+ * (never merging coins/levels/name from Guest mode or a previously signed-in account).
+ */
+function hydrateCloudOnlyProgress(
+  cloud: Partial<SavedProgress>,
+  devicePrefs: Pick<
+    SavedProgress,
+    'soundEnabled' | 'musicEnabled' | 'vibrationEnabled' | 'showSightline'
+  >,
+  fallbackDisplayName?: string | null
+): SavedProgress {
+  const chosenName =
+    cloud.playerName && cloud.playerName !== 'Player'
+      ? cloud.playerName
+      : (fallbackDisplayName?.split(' ')[0] || 'Player').slice(0, 20);
+
+  return {
+    ...DEFAULT_PROGRESS,
+    ...cloud,
+    playerName: chosenName,
+    levels:
+      cloud.levels && typeof cloud.levels === 'object' ? cloud.levels : {},
+    highestUnlocked:
+      typeof cloud.highestUnlocked === 'number' && cloud.highestUnlocked >= 1
+        ? cloud.highestUnlocked
+        : 1,
+    coins: typeof cloud.coins === 'number' ? Math.max(0, cloud.coins) : DEFAULT_PROGRESS.coins,
+    endlessSolved:
+      typeof cloud.endlessSolved === 'number' ? Math.max(0, cloud.endlessSolved) : 0,
+    unlockedSkins:
+      Array.isArray(cloud.unlockedSkins) && cloud.unlockedSkins.length > 0
+        ? (cloud.unlockedSkins as MascotSkinId[])
+        : DEFAULT_PROGRESS.unlockedSkins,
+    adFreeUntil: 0,
+    soundEnabled: devicePrefs.soundEnabled,
+    musicEnabled: devicePrefs.musicEnabled,
+    vibrationEnabled: devicePrefs.vibrationEnabled,
+    showSightline: devicePrefs.showSightline,
+  };
+}
+
 export default function App() {
   const [progress, setProgress] = useState<SavedProgress>(() => {
     const loaded = loadProgress();
@@ -328,10 +396,14 @@ export default function App() {
   const [sharePayload, setSharePayload] = useState<ShareCardPayload | null>(
     null
   );
-  const [activeTestAd, setActiveTestAd] = useState<TestAdConfig | null>(null);
+  const [adPlaying, setAdPlaying] = useState<boolean>(false);
+  const [nativeBannerHeight, setNativeBannerHeight] = useState<number>(0);
   const [themesReturnScreen, setThemesReturnScreen] = useState<ScreenId>('HOME');
   const [leaderboardReturnScreen, setLeaderboardReturnScreen] =
     useState<ScreenId>('HOME');
+  const [completedShapedIds, setCompletedShapedIds] = useState<string[]>(() =>
+    loadCompletedShapedIds()
+  );
   const [toast, setToast] = useState<string | null>(null);
 
   const [level, setLevel] = useState<LevelData>(() => getCampaignLevel(1));
@@ -360,8 +432,8 @@ export default function App() {
   const winStreakRef = useRef<WinStreakState>(winStreak);
   const screenRef = useRef<ScreenId>(screen);
   const modalRef = useRef<ModalId>(modal);
-  const activeTestAdRef = useRef<TestAdConfig | null>(activeTestAd);
-  const gameModeRef = useRef<GameMode>(progress.gameMode);
+  const adPlayingRef = useRef<boolean>(adPlaying);
+  const gameModeRef = useRef<GameMode>('arrow_out');
   const progressRef = useRef<SavedProgress>(progress);
   const userRef = useRef<User | null>(user);
   const appConfigRef = useRef<AppConfig>(appConfig);
@@ -380,8 +452,8 @@ export default function App() {
   winStreakRef.current = winStreak;
   screenRef.current = screen;
   modalRef.current = modal;
-  activeTestAdRef.current = activeTestAd;
-  gameModeRef.current = progress.gameMode;
+  adPlayingRef.current = adPlaying;
+  gameModeRef.current = 'arrow_out';
   progressRef.current = progress;
   userRef.current = user;
   appConfigRef.current = appConfig;
@@ -542,7 +614,7 @@ export default function App() {
   // Capacitor native mobile shell (StatusBar + Android hardware back button)
   useEffect(() => {
     return initNativeMobileShell(() => {
-      if (activeTestAdRef.current !== null) return true;
+      if (adPlayingRef.current) return true;
       if (modalRef.current !== null) {
         if (modalRef.current !== 'OUT_OF_LIVES') {
           setModal(null);
@@ -561,7 +633,64 @@ export default function App() {
     });
   }, []);
 
-  // Firebase Auth listener + Admin RBAC check + initial Cloud Merge
+  /**
+   * Completely clears all per-account local progress & caches (coins, levels,
+   * nickname, avatar, shops, streak, missions, shaped challenges) while keeping
+   * device sound/music/vibration preferences. Prevents any data bleed after Sign Out
+   * or when switching between Google accounts.
+   */
+  const resetLocalAccountSession = useCallback((): SavedProgress => {
+    if (cloudSyncTimerRef.current !== null) {
+      window.clearTimeout(cloudSyncTimerRef.current);
+      cloudSyncTimerRef.current = null;
+    }
+    cloudReadyRef.current = false;
+
+    const currentPrefs = progressRef.current;
+    const freshProgress: SavedProgress = {
+      ...DEFAULT_PROGRESS,
+      levels: {},
+      unlockedSkins: [...DEFAULT_PROGRESS.unlockedSkins],
+      soundEnabled: currentPrefs.soundEnabled,
+      musicEnabled: currentPrefs.musicEnabled,
+      vibrationEnabled: currentPrefs.vibrationEnabled,
+      showSightline: currentPrefs.showSightline,
+    };
+
+    try {
+      for (const key of ACCOUNT_LOCAL_KEYS) {
+        localStorage.removeItem(key);
+      }
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(freshProgress));
+    } catch {
+      // Ignore storage errors
+    }
+
+    progressRef.current = freshProgress;
+    setProgress(freshProgress);
+    setMissions(loadMissionsStore());
+    setWinStreak(loadWinStreak());
+    setPremiumThemes(loadPremiumThemesStore());
+    setShopStore(loadShopStore('behance', 'classic', false));
+    setCompletedShapedIds([]);
+    saveCompletedShapedIds([]);
+    setTrialPremiumTheme(null);
+    setTrialMascot(null);
+    setTrialArrow(null);
+    setTrialSky(null);
+    tutorialDoneRef.current = false;
+    setTutorialDone(false);
+    setTutorialClears(0);
+    setLevel(getCampaignLevel(1));
+    setActiveArrows([]);
+    setHearts(MAX_HEARTS);
+    setShieldActive(false);
+    setUndoStack([]);
+    setHint(null);
+    return freshProgress;
+  }, []);
+
+  // Firebase Auth listener + Admin RBAC check + Strict Account Isolation Cloud Sync
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       setUser(firebaseUser);
@@ -570,55 +699,162 @@ export default function App() {
       if (!firebaseUser) {
         setIsAdmin(false);
         cloudReadyRef.current = false;
+        // If local cache belonged to a signed-in account (or pre-patch logged-out account), wipe it immediately so Guest Mode is clean
+        let storedOwner: string | null = null;
+        let hasMigrationMarker = false;
+        try {
+          storedOwner = localStorage.getItem(OWNER_UID_STORAGE_KEY);
+          hasMigrationMarker =
+            localStorage.getItem(ISOLATION_MIGRATION_KEY) === '1';
+        } catch {
+          storedOwner = null;
+        }
+        const hasLegacySignedOutCache =
+          !hasMigrationMarker &&
+          (progressRef.current.playerName !== 'Player' ||
+            progressRef.current.highestUnlocked > 1);
+        if (storedOwner || hasLegacySignedOutCache) {
+          resetLocalAccountSession();
+        }
+        try {
+          localStorage.setItem(ISOLATION_MIGRATION_KEY, '1');
+        } catch {
+          // Ignore storage errors
+        }
         return;
+      }
+
+      // Immediately pause outbound cloud sync while loading this account
+      if (cloudSyncTimerRef.current !== null) {
+        window.clearTimeout(cloudSyncTimerRef.current);
+        cloudSyncTimerRef.current = null;
+      }
+      cloudReadyRef.current = false;
+
+      let previousOwnerUid: string | null = null;
+      try {
+        previousOwnerUid = localStorage.getItem(OWNER_UID_STORAGE_KEY);
+        localStorage.setItem(ISOLATION_MIGRATION_KEY, '1');
+      } catch {
+        previousOwnerUid = null;
+      }
+
+      const isSameAccountSession = previousOwnerUid === firebaseUser.uid;
+      // If signing in from Guest Mode or switching from a DIFFERENT Google account,
+      // wipe local state immediately so zero coins, levels, or profile data can bleed over.
+      let localSnapshot = progressRef.current;
+      if (!isSameAccountSession) {
+        localSnapshot = resetLocalAccountSession();
       }
 
       const adminStatus = await checkIsAdmin(firebaseUser);
       setIsAdmin(adminStatus);
 
+      const devicePrefs = {
+        soundEnabled: localSnapshot.soundEnabled,
+        musicEnabled: localSnapshot.musicEnabled,
+        vibrationEnabled: localSnapshot.vibrationEnabled,
+        showSightline: localSnapshot.showSightline,
+      };
+
       try {
         const cloud = await loadCloudProgress(firebaseUser.uid);
-        let merged = progressRef.current;
+        let resolved: SavedProgress;
+
         if (cloud) {
-          merged = mergeLocalAndCloudProgress(
-            progressRef.current,
-            cloud,
-            firebaseUser.displayName
-          );
-        } else if (
-          progressRef.current.playerName === 'Player' &&
-          firebaseUser.displayName
-        ) {
-          merged = {
-            ...progressRef.current,
-            playerName: firebaseUser.displayName.split(' ')[0].slice(0, 20),
+          if (isSameAccountSession) {
+            // Same account returning on same device: safe to merge offline play with own cloud save
+            resolved = mergeLocalAndCloudProgress(
+              localSnapshot,
+              cloud,
+              firebaseUser.displayName
+            );
+          } else {
+            // Signing into an existing account from Guest or after another account:
+            // strictly use this account's own cloud save (never inherit Guest/other-account coins or levels)
+            resolved = hydrateCloudOnlyProgress(
+              cloud,
+              devicePrefs,
+              firebaseUser.displayName
+            );
+          }
+        } else if (isSameAccountSession) {
+          // Same account whose initial cloud doc hasn't been written yet
+          resolved = {
+            ...localSnapshot,
+            playerName:
+              localSnapshot.playerName !== 'Player'
+                ? localSnapshot.playerName
+                : (firebaseUser.displayName?.split(' ')[0] || 'Player').slice(
+                    0,
+                    20
+                  ),
+          };
+        } else {
+          // Brand-new Google account (no cloud doc yet):
+          // ALWAYS start completely fresh with its own display name (never copy Guest or prior account data)
+          resolved = {
+            ...localSnapshot,
+            playerName: (
+              firebaseUser.displayName?.split(' ')[0] || 'Player'
+            ).slice(0, 20),
           };
         }
-        setProgress(merged);
-        if (merged.levels[1]?.completed || merged.highestUnlocked > 1) {
-          tutorialDoneRef.current = true;
-          setTutorialDone(true);
-          try {
-            localStorage.setItem(TUTORIAL_STORAGE_KEY, 'done');
-          } catch {
-            // Ignore storage errors
-          }
+
+        try {
+          localStorage.setItem(OWNER_UID_STORAGE_KEY, firebaseUser.uid);
+        } catch {
+          // Ignore storage errors
         }
+
+        progressRef.current = resolved;
+        setProgress(resolved);
+
+        const isTutDone =
+          Boolean(resolved.levels[1]?.completed) || resolved.highestUnlocked > 1;
+        tutorialDoneRef.current = isTutDone;
+        setTutorialDone(isTutDone);
+        try {
+          if (isTutDone) {
+            localStorage.setItem(TUTORIAL_STORAGE_KEY, 'done');
+          } else {
+            localStorage.removeItem(TUTORIAL_STORAGE_KEY);
+          }
+        } catch {
+          // Ignore storage errors
+        }
+
         cloudReadyRef.current = true;
-        await syncCloudProgressAndLeaderboard(firebaseUser, merged);
+        await syncCloudProgressAndLeaderboard(firebaseUser, resolved);
       } catch (err) {
-        console.error('Failed initial cloud sync:', err);
-        cloudReadyRef.current = true;
+        console.warn('Initial cloud sync deferred (offline/network):', err);
+        if (isSameAccountSession) {
+          cloudReadyRef.current = true;
+        }
       }
     });
 
+    const handleOnline = () => {
+      const activeUser = userRef.current;
+      if (activeUser && cloudReadyRef.current) {
+        void syncCloudProgressAndLeaderboard(
+          activeUser,
+          progressRef.current
+        ).catch(() => {
+          // Will retry on next progress change
+        });
+      }
+    };
+    window.addEventListener('online', handleOnline);
+
     return () => {
       unsubscribe();
+      window.removeEventListener('online', handleOnline);
       if (cloudSyncTimerRef.current !== null) {
         window.clearTimeout(cloudSyncTimerRef.current);
       }
     };
-  }, []);
+  }, [resetLocalAccountSession]);
 
   const handleGoogleSignIn = useCallback(async () => {
     soundEngine.playClick();
@@ -638,16 +874,45 @@ export default function App() {
 
   const handleSignOut = useCallback(async () => {
     soundEngine.playClick();
+    // Flush latest cloud progress for the current account before signing out
+    const signingOutUser = auth.currentUser;
+    if (signingOutUser && cloudReadyRef.current) {
+      try {
+        await syncCloudProgressAndLeaderboard(
+          signingOutUser,
+          progressRef.current
+        );
+      } catch {
+        // Proceed with sign out even if offline
+      }
+    }
+    cloudReadyRef.current = false;
     await signOutUser();
-    showToast('Signed out. Local progress kept.');
-  }, [showToast]);
+    resetLocalAccountSession();
+    setIsAdmin(false);
+    setModal(null);
+    showToast('Signed out! Switched to fresh Guest mode.');
+  }, [resetLocalAccountSession, showToast]);
 
   const handleSwitchGoogleAccount = useCallback(async () => {
     soundEngine.playClick();
     try {
-      if (auth.currentUser) {
+      const currentUser = auth.currentUser;
+      if (currentUser && cloudReadyRef.current) {
+        try {
+          await syncCloudProgressAndLeaderboard(
+            currentUser,
+            progressRef.current
+          );
+        } catch {
+          // Ignore offline flush error
+        }
+      }
+      cloudReadyRef.current = false;
+      if (currentUser) {
         await signOutUser();
       }
+      resetLocalAccountSession();
       const signedInUser = await signInWithGoogle();
       trackEvent('login', { method: 'google', platform: getNativePlatform() });
       const adminStatus = await checkIsAdmin(signedInUser);
@@ -666,7 +931,7 @@ export default function App() {
         showToast('Account switch was cancelled or blocked.');
       }
     }
-  }, [showToast]);
+  }, [resetLocalAccountSession, showToast]);
 
   useEffect(() => {
     soundEngine.configure({
@@ -747,6 +1012,30 @@ export default function App() {
     [launchBoard]
   );
 
+  const startHardShapedLevel = useCallback(
+    (shape: BoardShape, difficulty: 'hard' | 'extreme', seedOffset = 0) => {
+      soundEngine.playClick();
+      const board = generateHardShapedLevel(shape, difficulty, seedOffset);
+      launchBoard(board);
+      showToast(
+        difficulty === 'extreme'
+          ? `EXTREME ${board.name}! +${HARD_SHAPED_REWARD.extreme} Coins`
+          : `HARD ${board.name}! +${HARD_SHAPED_REWARD.hard} Coins`
+      );
+    },
+    [launchBoard, showToast]
+  );
+
+  const startRandomHardShaped = useCallback(
+    (difficulty: 'hard' | 'extreme') => {
+      const idx = Math.floor(Math.random() * HARD_SHAPED_CHALLENGES.length);
+      const spec = HARD_SHAPED_CHALLENGES[idx];
+      const seedOffset = Math.floor(Math.random() * 50) + 1;
+      startHardShapedLevel(spec.shape, difficulty, seedOffset);
+    },
+    [startHardShapedLevel]
+  );
+
   // Live 1-second tick only while 1-hour rewarded Ad-Free pass is active
   useEffect(() => {
     if (progress.adFreeUntil <= Date.now()) return;
@@ -775,6 +1064,53 @@ export default function App() {
   const shouldUseTestAdIds =
     appConfig.forceTestAds || serverAdConfig.mode !== 'live';
 
+  // Listen to native AdMob Adaptive Banner SizeChanged so layout reserves exact safe area
+  useEffect(() => {
+    if (!isNativeApp()) return;
+    return subscribeNativeBannerHeight((h) => setNativeBannerHeight(h));
+  }, []);
+
+  // Preload Native AdMob Interstitial & Rewarded ads OR initialize Web Google H5 Games Ads
+  useEffect(() => {
+    if (!serverAdConfigLoaded || !consentResolved || !appConfig.adsEnabled) return;
+
+    if (isNativeApp()) {
+      if (appConfig.interstitialEnabled && !isAdFreeActive) {
+        void preloadNativeInterstitialAd(
+          serverAdConfig.units.interstitial,
+          shouldUseTestAdIds,
+          nonPersonalizedAds
+        );
+      }
+      if (appConfig.rewardedAdsEnabled) {
+        void preloadNativeRewardedAd(
+          serverAdConfig.units.rewarded,
+          shouldUseTestAdIds,
+          nonPersonalizedAds
+        );
+      }
+      return;
+    }
+
+    initGoogleWebAds(serverAdConfig, {
+      isTestMode: shouldUseTestAdIds,
+      soundEnabled: progress.soundEnabled || progress.musicEnabled,
+      nonPersonalizedAds,
+    });
+  }, [
+    serverAdConfigLoaded,
+    consentResolved,
+    appConfig.adsEnabled,
+    appConfig.interstitialEnabled,
+    appConfig.rewardedAdsEnabled,
+    isAdFreeActive,
+    serverAdConfig,
+    shouldUseTestAdIds,
+    nonPersonalizedAds,
+    progress.soundEnabled,
+    progress.musicEnabled,
+  ]);
+
   // Native Capacitor AdMob bottom banner lifecycle (wait until live server config + consent resolve)
   useEffect(() => {
     if (!isNativeApp() || !serverAdConfigLoaded) return;
@@ -791,9 +1127,11 @@ export default function App() {
         nonPersonalizedAds
       );
     } else {
+      setNativeBannerHeight(0);
       void hideNativeBannerAd();
     }
     return () => {
+      setNativeBannerHeight(0);
       void hideNativeBannerAd();
     };
   }, [
@@ -805,6 +1143,74 @@ export default function App() {
     shouldUseTestAdIds,
     nonPersonalizedAds,
   ]);
+
+  /**
+   * Unified Rewarded Ad runner following official Google AdMob Docs (Native)
+   * and official Google H5 Games Ads Docs (`adBreak({ type: 'reward' })` on Web).
+   */
+  const runRewardedAd = useCallback(
+    async (placementName: string, onRewardEarned: () => void) => {
+      if (adPlayingRef.current) return;
+      setAdPlaying(true);
+
+      const pauseAudio = () => {
+        soundEngine.configure({
+          soundEnabled: false,
+          musicEnabled: false,
+          vibrationEnabled: progressRef.current.vibrationEnabled,
+        });
+      };
+      const resumeAudio = () => {
+        soundEngine.configure({
+          soundEnabled: progressRef.current.soundEnabled,
+          musicEnabled: progressRef.current.musicEnabled,
+          vibrationEnabled: progressRef.current.vibrationEnabled,
+        });
+      };
+
+      try {
+        if (isNativeApp()) {
+          pauseAudio();
+          const { shown, rewarded } = await showNativeRewardedAd(
+            serverAdConfig.units.rewarded,
+            shouldUseTestAdIds,
+            nonPersonalizedAds
+          );
+          resumeAudio();
+          if (shown && rewarded) {
+            onRewardEarned();
+          } else if (shown) {
+            showToast('Watch the full AdMob ad to earn your reward.');
+          } else {
+            showToast('AdMob ad is loading — please try again in a moment.');
+          }
+          return;
+        }
+
+        const result = await showGoogleWebRewardedAd(placementName, {
+          beforeAd: pauseAudio,
+          afterAd: resumeAudio,
+        });
+        resumeAudio();
+
+        if (result.rewarded) {
+          onRewardEarned();
+        } else if (result.shown) {
+          showToast('Watch the full ad to claim your reward.');
+        } else {
+          showToast('Google Ad is not ready right now — try again shortly.');
+        }
+      } finally {
+        setAdPlaying(false);
+      }
+    },
+    [
+      serverAdConfig.units.rewarded,
+      shouldUseTestAdIds,
+      nonPersonalizedAds,
+      showToast,
+    ]
+  );
 
   const triggerRemoveAdsRewardAd = useCallback(() => {
     soundEngine.playClick();
@@ -835,42 +1241,11 @@ export default function App() {
         ad_mode: shouldUseTestAdIds ? 'test' : 'live',
         platform: getNativePlatform(),
       });
-      if (isNativeApp()) {
-        void showNativeRewardedAd(
-          serverAdConfig.units.rewarded,
-          shouldUseTestAdIds,
-          nonPersonalizedAds
-        ).then(({ shown, rewarded }) => {
-          if (shown) {
-            if (rewarded) grantAdFree1Hr();
-          } else {
-            setActiveTestAd({
-              type: 'rewarded',
-              rewardType: 'ad_free',
-              rewardLabel: '1 Hour Ad-Free',
-              onRewardEarned: grantAdFree1Hr,
-            });
-          }
-        });
-        return;
-      }
-
-      setActiveTestAd({
-        type: 'rewarded',
-        rewardType: 'ad_free',
-        rewardLabel: '1 Hour Ad-Free',
-        onRewardEarned: grantAdFree1Hr,
-      });
+      void runRewardedAd('remove-ads-1hr', grantAdFree1Hr);
     } else {
       grantAdFree1Hr();
     }
-  }, [
-    rewardedAdsAvailable,
-    serverAdConfig.units.rewarded,
-    shouldUseTestAdIds,
-    nonPersonalizedAds,
-    showToast,
-  ]);
+  }, [rewardedAdsAvailable, shouldUseTestAdIds, runRewardedAd, showToast]);
 
   const triggerCoinRewardAd = useCallback(() => {
     soundEngine.playClick();
@@ -894,41 +1269,15 @@ export default function App() {
         ad_mode: shouldUseTestAdIds ? 'test' : 'live',
         platform: getNativePlatform(),
       });
-      if (isNativeApp()) {
-        void showNativeRewardedAd(
-          serverAdConfig.units.rewarded,
-          shouldUseTestAdIds,
-          nonPersonalizedAds
-        ).then(({ shown, rewarded }) => {
-          if (shown) {
-            if (rewarded) grantCoins();
-          } else {
-            setActiveTestAd({
-              type: 'rewarded',
-              rewardType: 'coins',
-              rewardLabel: `+${rewardCoins} Coins`,
-              onRewardEarned: grantCoins,
-            });
-          }
-        });
-        return;
-      }
-
-      setActiveTestAd({
-        type: 'rewarded',
-        rewardType: 'coins',
-        rewardLabel: `+${rewardCoins} Coins`,
-        onRewardEarned: grantCoins,
-      });
+      void runRewardedAd('bonus-coins', grantCoins);
     } else {
       grantCoins();
     }
   }, [
     rewardedAdsAvailable,
     appConfig.rewardedCoinsAmount,
-    serverAdConfig.units.rewarded,
     shouldUseTestAdIds,
-    nonPersonalizedAds,
+    runRewardedAd,
     showToast,
   ]);
 
@@ -953,42 +1302,11 @@ export default function App() {
         ad_mode: shouldUseTestAdIds ? 'test' : 'live',
         platform: getNativePlatform(),
       });
-      if (isNativeApp()) {
-        void showNativeRewardedAd(
-          serverAdConfig.units.rewarded,
-          shouldUseTestAdIds,
-          nonPersonalizedAds
-        ).then(({ shown, rewarded }) => {
-          if (shown) {
-            if (rewarded) grantLives();
-          } else {
-            setActiveTestAd({
-              type: 'rewarded',
-              rewardType: 'lives',
-              rewardLabel: 'Full Lives Refill',
-              onRewardEarned: grantLives,
-            });
-          }
-        });
-        return;
-      }
-
-      setActiveTestAd({
-        type: 'rewarded',
-        rewardType: 'lives',
-        rewardLabel: 'Full Lives Refill',
-        onRewardEarned: grantLives,
-      });
+      void runRewardedAd('refill-lives', grantLives);
     } else {
       grantLives();
     }
-  }, [
-    rewardedAdsAvailable,
-    serverAdConfig.units.rewarded,
-    shouldUseTestAdIds,
-    nonPersonalizedAds,
-    showToast,
-  ]);
+  }, [rewardedAdsAvailable, shouldUseTestAdIds, runRewardedAd, showToast]);
 
   const triggerShopTrialAd = useCallback(
     (
@@ -1018,42 +1336,12 @@ export default function App() {
           ad_mode: shouldUseTestAdIds ? 'test' : 'live',
           platform: getNativePlatform(),
         });
-        if (isNativeApp()) {
-          void showNativeRewardedAd(
-            serverAdConfig.units.rewarded,
-            shouldUseTestAdIds,
-            nonPersonalizedAds
-          ).then(({ shown, rewarded }) => {
-            if (shown) {
-              if (rewarded) applyGrant();
-            } else {
-              setActiveTestAd({
-                type: 'rewarded',
-                rewardType: 'coins',
-                rewardLabel: `Try ${itemLabel} Free`,
-                onRewardEarned: applyGrant,
-              });
-            }
-          });
-          return;
-        }
-        setActiveTestAd({
-          type: 'rewarded',
-          rewardType: 'coins',
-          rewardLabel: `Try ${itemLabel} Free`,
-          onRewardEarned: applyGrant,
-        });
+        void runRewardedAd(`trial-${itemId}`, applyGrant);
       } else {
         applyGrant();
       }
     },
-    [
-      rewardedAdsAvailable,
-      serverAdConfig.units.rewarded,
-      shouldUseTestAdIds,
-      nonPersonalizedAds,
-      showToast,
-    ]
+    [rewardedAdsAvailable, shouldUseTestAdIds, runRewardedAd, showToast]
   );
 
   const triggerTryPremiumThemeAd = useCallback(
@@ -1107,7 +1395,7 @@ export default function App() {
     if (
       screenRef.current !== 'PLAYING' ||
       modalRef.current !== null ||
-      activeTestAdRef.current !== null
+      adPlayingRef.current
     ) {
       return;
     }
@@ -1127,7 +1415,7 @@ export default function App() {
     );
 
     if (!blocker) {
-      soundEngine.playEscape(gameModeRef.current === 'bird_escape');
+      soundEngine.playEscape(false);
       triggerNativeHaptic('light', progressRef.current.vibrationEnabled);
       const remaining = currentArrows.filter((a) => a.id !== arrowId);
       setActiveArrows(remaining);
@@ -1173,9 +1461,18 @@ export default function App() {
         const finalHearts = heartsRef.current;
         const earnedStars = Math.max(1, Math.min(3, finalHearts));
         const cfg = appConfigRef.current;
-        const baseCoins = currentLevel.isDaily
+        const baseCoins = currentLevel.isHardShaped
+          ? HARD_SHAPED_REWARD[
+              currentLevel.difficulty === 'extreme' ? 'extreme' : 'hard'
+            ]
+          : currentLevel.isDaily
           ? cfg.dailyChallengeCoins
-          : cfg.levelWinCoins;
+          : cfg.levelWinCoins +
+            (currentLevel.difficulty === 'extreme'
+              ? 60
+              : currentLevel.difficulty === 'hard'
+              ? 30
+              : 0);
 
         clearVictoryTimer();
         victoryTimerRef.current = window.setTimeout(() => {
@@ -1243,6 +1540,21 @@ export default function App() {
               return {
                 ...baseUpdate,
                 lastDailyChallengeDate: getTodayKey(),
+              };
+            }
+            if (currentLevel.isHardShaped) {
+              const cid = currentLevel.shapedChallengeId;
+              if (cid) {
+                setCompletedShapedIds((old) => {
+                  if (old.includes(cid)) return old;
+                  const next = [...old, cid];
+                  saveCompletedShapedIds(next);
+                  return next;
+                });
+              }
+              return {
+                ...baseUpdate,
+                endlessSolved: prev.endlessSolved + 1,
               };
             }
             if (currentLevel.isEndless) {
@@ -1322,7 +1634,7 @@ export default function App() {
     level.levelNumber === 1 &&
     !tutorialDone &&
     modal === null &&
-    activeTestAd === null &&
+    !adPlaying &&
     !showSplash &&
     !showConsentModal &&
     activeArrows.length > 0;
@@ -1353,11 +1665,11 @@ export default function App() {
       arrowTheme: progress.arrowTheme,
       customArrowPalette: effectiveArrowColors,
       premiumTheme: effectivePremiumTheme,
-      gameMode: progress.gameMode,
+      gameMode: 'arrow_out',
       showSightline: progress.showSightline,
       hint,
       tutorialArrowId: tutorialTargetArrowId,
-      interactive: modalRef.current === null && activeTestAdRef.current === null,
+      interactive: modalRef.current === null && !adPlayingRef.current,
     });
 
     return () => {
@@ -1372,31 +1684,29 @@ export default function App() {
       arrowTheme: progress.arrowTheme,
       customArrowPalette: effectiveArrowColors,
       premiumTheme: effectivePremiumTheme,
-      gameMode: progress.gameMode,
+      gameMode: 'arrow_out',
       showSightline: progress.showSightline,
       hint,
       tutorialArrowId: tutorialTargetArrowId,
-      interactive:
-        screen === 'PLAYING' && modal === null && activeTestAd === null,
+      interactive: screen === 'PLAYING' && modal === null && !adPlaying,
     });
   }, [
     progress.arrowTheme,
     effectiveArrowColors,
     effectivePremiumTheme,
-    progress.gameMode,
     progress.showSightline,
     hint,
     tutorialTargetArrowId,
     screen,
     modal,
-    activeTestAd,
+    adPlaying,
   ]);
 
   const handleHint = useCallback(() => {
     if (
       screen !== 'PLAYING' ||
       modal !== null ||
-      activeTestAd !== null ||
+      adPlaying ||
       activeArrows.length === 0
     ) {
       return;
@@ -1416,13 +1726,13 @@ export default function App() {
     if (!best) return;
     soundEngine.playHint();
     setHint({ arrowId: best.id, tier: 1 });
-  }, [screen, modal, activeTestAd, activeArrows, hint, level.width, level.height]);
+  }, [screen, modal, adPlaying, activeArrows, hint, level.width, level.height]);
 
   const handleAutoClearBooster = useCallback(() => {
     if (
       screen !== 'PLAYING' ||
       modal !== null ||
-      activeTestAd !== null ||
+      adPlaying ||
       activeArrows.length === 0
     ) {
       return;
@@ -1449,7 +1759,7 @@ export default function App() {
   }, [
     screen,
     modal,
-    activeTestAd,
+    adPlaying,
     activeArrows,
     progress.coins,
     level.width,
@@ -1463,7 +1773,7 @@ export default function App() {
     if (
       screen !== 'PLAYING' ||
       modal !== null ||
-      activeTestAd !== null ||
+      adPlaying ||
       shieldActive
     ) {
       return;
@@ -1490,7 +1800,7 @@ export default function App() {
   }, [
     screen,
     modal,
-    activeTestAd,
+    adPlaying,
     shieldActive,
     progress.coins,
     progress.vibrationEnabled,
@@ -1502,7 +1812,7 @@ export default function App() {
     if (
       screen !== 'PLAYING' ||
       modal !== null ||
-      activeTestAd !== null ||
+      adPlaying ||
       undoStack.length === 0
     ) {
       return;
@@ -1515,13 +1825,13 @@ export default function App() {
     setActiveArrows(restored);
     setHint(null);
     engineRef.current?.syncActiveArrows(restored);
-  }, [screen, modal, activeTestAd, undoStack, activeArrows]);
+  }, [screen, modal, adPlaying, undoStack, activeArrows]);
 
   const handleRestart = useCallback(() => {
     soundEngine.playClick();
     if (level.isDaily) {
       launchBoard(generateDailyChallengeLevel(getTodayKey()));
-    } else if (level.isEndless) {
+    } else if (level.isEndless || level.isHardShaped) {
       launchBoard({
         ...level,
         arrows: level.arrows.map((a) => ({
@@ -1536,7 +1846,15 @@ export default function App() {
   }, [level, launchBoard]);
 
   const proceedToNextAfterVictory = useCallback(() => {
-    if (level.isDaily) {
+    if (level.isHardShaped) {
+      const diff = level.difficulty === 'extreme' ? 'extreme' : 'hard';
+      const curIdx = HARD_SHAPED_CHALLENGES.findIndex(
+        (c) => c.shape === level.shape
+      );
+      const nextSpec =
+        HARD_SHAPED_CHALLENGES[(curIdx + 1) % HARD_SHAPED_CHALLENGES.length];
+      startHardShapedLevel(nextSpec.shape, diff);
+    } else if (level.isDaily) {
       setModal(null);
       setScreen('HOME');
     } else if (level.isEndless) {
@@ -1549,7 +1867,13 @@ export default function App() {
     } else {
       launchBoard(getCampaignLevel(level.levelNumber + 1));
     }
-  }, [level, appConfig.infiniteLevelsEnabled, launchBoard, startEndlessBoard]);
+  }, [
+    level,
+    appConfig.infiniteLevelsEnabled,
+    launchBoard,
+    startEndlessBoard,
+    startHardShapedLevel,
+  ]);
 
   const handleNextAfterVictory = useCallback(() => {
     soundEngine.playClick();
@@ -1565,29 +1889,44 @@ export default function App() {
         ad_mode: shouldUseTestAdIds ? 'test' : 'live',
         platform: getNativePlatform(),
       });
+
+      const pauseAudio = () => {
+        soundEngine.configure({
+          soundEnabled: false,
+          musicEnabled: false,
+          vibrationEnabled: progressRef.current.vibrationEnabled,
+        });
+      };
+      const resumeAudio = () => {
+        soundEngine.configure({
+          soundEnabled: progressRef.current.soundEnabled,
+          musicEnabled: progressRef.current.musicEnabled,
+          vibrationEnabled: progressRef.current.vibrationEnabled,
+        });
+      };
+
+      setAdPlaying(true);
       if (isNativeApp()) {
+        pauseAudio();
         void showNativeInterstitialAd(
           serverAdConfig.units.interstitial,
           shouldUseTestAdIds,
           nonPersonalizedAds
-        ).then((shown) => {
-          if (shown) {
-            proceedToNextAfterVictory();
-          } else {
-            setActiveTestAd({
-              type: 'interstitial',
-              onComplete: () => proceedToNextAfterVictory(),
-            });
-          }
+        ).finally(() => {
+          resumeAudio();
+          setAdPlaying(false);
+          proceedToNextAfterVictory();
         });
         return;
       }
 
-      setActiveTestAd({
-        type: 'interstitial',
-        onComplete: () => {
-          proceedToNextAfterVictory();
-        },
+      void showGoogleWebInterstitial('level-complete', {
+        beforeAd: pauseAudio,
+        afterAd: resumeAudio,
+      }).finally(() => {
+        resumeAudio();
+        setAdPlaying(false);
+        proceedToNextAfterVictory();
       });
       return;
     }
@@ -1605,7 +1944,7 @@ export default function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (activeTestAd !== null) return;
+      if (adPlaying) return;
       if (
         document.activeElement &&
         ['INPUT', 'TEXTAREA'].includes(document.activeElement.tagName)
@@ -1675,7 +2014,7 @@ export default function App() {
   }, [
     screen,
     modal,
-    activeTestAd,
+    adPlaying,
     progress.highestUnlocked,
     zoom,
     startCampaignLevel,
@@ -1693,6 +2032,11 @@ export default function App() {
   return (
     <main
       className={`relative flex h-dvh w-screen flex-col overflow-hidden ${bgClass}`}
+      style={
+        nativeBannerHeight > 0
+          ? { paddingBottom: `${nativeBannerHeight}px` }
+          : undefined
+      }
     >
       <FloatingArrowsBackdrop />
 
@@ -1753,6 +2097,7 @@ export default function App() {
                 dailyChallengePending={dailyChallengePending}
                 adFreeRemainingMs={adFreeRemainingMs}
                 claimableMissionsCount={missionsSummary.totalClaimable}
+                completedShapedCount={completedShapedIds.length}
                 winStreak={winStreak.current}
                 onPlayCurrent={() =>
                   startCampaignLevel(Math.max(1, progress.highestUnlocked))
@@ -1761,15 +2106,19 @@ export default function App() {
                   soundEngine.playClick();
                   setScreen('JOURNEY');
                 }}
+                onOpenHardShaped={() => {
+                  soundEngine.playClick();
+                  setScreen('HARD_SHAPED');
+                }}
                 onOpenLeaderboard={() => {
                   soundEngine.playClick();
                   setLeaderboardReturnScreen('HOME');
                   setScreen('LEADERBOARD');
                 }}
                 onStartDailyChallenge={startDailyChallenge}
-                onOpenModeSelect={() => {
+                onOpenStore={() => {
                   soundEngine.playClick();
-                  setScreen('MODE_SELECT');
+                  setModal('REWARDS');
                 }}
                 onOpenDailyReward={() => {
                   soundEngine.playClick();
@@ -1826,6 +2175,24 @@ export default function App() {
           />
         )}
 
+        {/* 2B. HARD & SHAPED LEVELS HUB */}
+        {screen === 'HARD_SHAPED' && (
+          <HardShapedScreen
+            coins={progress.coins}
+            completedIds={completedShapedIds}
+            onPlayShaped={(shape, diff) => startHardShapedLevel(shape, diff)}
+            onPlayRandom={(diff) => startRandomHardShaped(diff)}
+            onOpenRewards={() => {
+              soundEngine.playClick();
+              setModal('REWARDS');
+            }}
+            onBack={() => {
+              soundEngine.playClick();
+              setScreen('HOME');
+            }}
+          />
+        )}
+
         {/* 3. GLOBAL LEADERBOARD */}
         {screen === 'LEADERBOARD' && (
           <LeaderboardScreen
@@ -1849,37 +2216,6 @@ export default function App() {
             onBack={() => {
               soundEngine.playClick();
               setScreen(leaderboardReturnScreen);
-            }}
-          />
-        )}
-
-        {/* 4. SELECT MODE (Arrow Out & Bird Escape) */}
-        {screen === 'MODE_SELECT' && (
-          <ModeSelectScreen
-            coins={progress.coins}
-            currentMode={progress.gameMode}
-            onSelectMode={(mode: GameMode) => {
-              soundEngine.playClick();
-              setProgress((p) => ({ ...p, gameMode: mode }));
-              const lvl = Math.max(1, progress.highestUnlocked);
-              launchBoard(getCampaignLevel(lvl));
-              showToast(
-                mode === 'bird_escape'
-                  ? 'Bird Escape Mode Activated!'
-                  : 'Arrow Out Mode Activated!'
-              );
-            }}
-            onBack={() => {
-              soundEngine.playClick();
-              setScreen('HOME');
-            }}
-            onOpenRewards={() => {
-              soundEngine.playClick();
-              setModal('REWARDS');
-            }}
-            onOpenSettings={() => {
-              soundEngine.playClick();
-              setModal('SETTINGS');
             }}
           />
         )}
@@ -2094,7 +2430,7 @@ export default function App() {
 
             <GameHUD
               level={level}
-              gameMode={progress.gameMode}
+              gameMode="arrow_out"
               remainingCount={activeArrows.length}
               totalCount={level.arrows.length}
               hearts={hearts}
@@ -2110,7 +2446,7 @@ export default function App() {
                 soundEngine.playClick();
                 clearVictoryTimer();
                 setModal(null);
-                setScreen('JOURNEY');
+                setScreen(level.isHardShaped ? 'HARD_SHAPED' : 'JOURNEY');
               }}
               onPause={() => {
                 soundEngine.playClick();
@@ -2193,23 +2529,16 @@ export default function App() {
         )}
       </div>
 
-      {/* Bottom Banner Ad on web menu screens (native Capacitor renders real AdMob banner) */}
+      {/* Official Google AdSense Web Banner on web menu screens (native Capacitor renders real AdMob Adaptive Banner) */}
       {!isNativeApp() &&
         serverAdConfigLoaded &&
         passiveAdsActive &&
         appConfig.bannerAdsEnabled &&
         screen !== 'PLAYING' &&
         screen !== 'ADMIN' && (
-          <TestBannerAd
+          <GoogleWebBannerAd
             serverAdConfig={serverAdConfig}
             forceTestMode={appConfig.forceTestAds}
-            rewardCoinsAmount={appConfig.rewardedCoinsAmount}
-            onClickWatchAd={
-              appConfig.rewardedAdsEnabled ? triggerCoinRewardAd : undefined
-            }
-            onRemoveAds1Hr={
-              appConfig.rewardedAdsEnabled ? triggerRemoveAdsRewardAd : undefined
-            }
           />
         )}
 
@@ -2251,9 +2580,10 @@ export default function App() {
           chestProgress={progress.chestProgress}
           chestBonusAwarded={lastChestBonus}
           hasNextLevel={
-            !level.isEndless &&
-            !level.isDaily &&
-            (appConfig.infiniteLevelsEnabled || level.levelNumber < 24)
+            level.isHardShaped ||
+            (!level.isEndless &&
+              !level.isDaily &&
+              (appConfig.infiniteLevelsEnabled || level.levelNumber < 24))
           }
           onNextLevel={handleNextAfterVictory}
           onReplay={handleRestart}
@@ -2266,7 +2596,9 @@ export default function App() {
             setSharePayload({
               kind: 'victory',
               playerName: progress.playerName,
-              headline: level.isDaily
+              headline: level.isHardShaped
+                ? `${(level.difficulty ?? 'hard').toUpperCase()} ${level.name.toUpperCase()}!`
+                : level.isDaily
                 ? 'DAILY CHALLENGE!'
                 : level.isEndless
                 ? 'ENDLESS BOARD!'
@@ -2278,9 +2610,9 @@ export default function App() {
               subline:
                 winStreak.current >= 2
                   ? `${winStreak.current} Win Streak · Arrow Escape`
-                  : progress.gameMode === 'bird_escape'
-                  ? 'Bird Escape Mode · Arrow Escape'
-                  : 'Arrow Out Mode · Arrow Escape',
+                  : level.isHardShaped
+                  ? 'Hard & Shaped Challenge · Arrow Escape'
+                  : 'Spatial Logic Puzzle · Arrow Escape',
               stars: Math.max(1, Math.min(3, hearts)),
               totalStars,
               highestLevel: progress.highestUnlocked,
@@ -2556,16 +2888,6 @@ export default function App() {
             soundEngine.playClick();
             setModal(null);
           }}
-        />
-      )}
-
-      {/* Full-Screen Interactive Live / Test Ad Player */}
-      {activeTestAd && (
-        <TestAdOverlay
-          ad={activeTestAd}
-          serverAdConfig={serverAdConfig}
-          forceTestMode={appConfig.forceTestAds}
-          onClose={() => setActiveTestAd(null)}
         />
       )}
 

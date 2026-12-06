@@ -8,9 +8,11 @@ import { createServer as createViteServer } from 'vite';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+// Official Google AdMob Demo/Test Ad Unit IDs
+// Reference: https://developers.google.com/admob/android/test-ads#demo_ad_units
 const TEST_AD_UNITS = {
   appId: 'ca-app-pub-3940256099942544~3347511713',
-  banner: 'ca-app-pub-3940256099942544/6300978111',
+  banner: 'ca-app-pub-3940256099942544/9214589741',
   interstitial: 'ca-app-pub-3940256099942544/1033173712',
   rewarded: 'ca-app-pub-3940256099942544/5224354917',
 };
@@ -29,7 +31,7 @@ function cleanEnvValue(raw: string | undefined): string {
 }
 
 function maskAdId(val: string): string {
-  if (!val) return 'Not configured (using Test ID)';
+  if (!val) return 'Using Official AdMob Test ID';
   if (val.length <= 12) return `${val.slice(0, 3)}••••${val.slice(-2)}`;
   return `${val.slice(0, 11)}••••${val.slice(-4)}`;
 }
@@ -51,13 +53,24 @@ async function startServer() {
   // Server-side Ad Configuration Endpoint backed by secret environment variables
   app.get('/api/ads-config', (_req, res) => {
     const provider = resolveProvider(process.env.AD_PROVIDER);
-    const liveAppId = cleanEnvValue(process.env.AD_APP_ID);
-    const liveBanner = cleanEnvValue(process.env.AD_BANNER_UNIT_ID);
-    const liveInterstitial = cleanEnvValue(process.env.AD_INTERSTITIAL_UNIT_ID);
-    const liveRewarded = cleanEnvValue(process.env.AD_REWARDED_UNIT_ID);
+    // Default to official Google AdMob Test Ads unless explicitly switched off via AD_USE_TEST_ADS=false
+    const useAdMobTestAds =
+      (process.env.AD_USE_TEST_ADS ?? 'true').trim().toLowerCase() !== 'false';
+
+    const liveAppId = useAdMobTestAds ? '' : cleanEnvValue(process.env.AD_APP_ID);
+    const liveBanner = useAdMobTestAds
+      ? ''
+      : cleanEnvValue(process.env.AD_BANNER_UNIT_ID);
+    const liveInterstitial = useAdMobTestAds
+      ? ''
+      : cleanEnvValue(process.env.AD_INTERSTITIAL_UNIT_ID);
+    const liveRewarded = useAdMobTestAds
+      ? ''
+      : cleanEnvValue(process.env.AD_REWARDED_UNIT_ID);
 
     const hasAnyLiveUnit = Boolean(
-      liveAppId || liveBanner || liveInterstitial || liveRewarded
+      !useAdMobTestAds &&
+        (liveAppId || liveBanner || liveInterstitial || liveRewarded)
     );
 
     res.setHeader('Cache-Control', 'no-store');
@@ -77,10 +90,18 @@ async function startServer() {
         rewarded: liveRewarded || TEST_AD_UNITS.rewarded,
       },
       masked: {
-        appId: maskAdId(liveAppId),
-        banner: maskAdId(liveBanner),
-        interstitial: maskAdId(liveInterstitial),
-        rewarded: maskAdId(liveRewarded),
+        appId: useAdMobTestAds
+          ? `AdMob Test (${TEST_AD_UNITS.appId})`
+          : maskAdId(liveAppId),
+        banner: useAdMobTestAds
+          ? `AdMob Test (${TEST_AD_UNITS.banner})`
+          : maskAdId(liveBanner),
+        interstitial: useAdMobTestAds
+          ? `AdMob Test (${TEST_AD_UNITS.interstitial})`
+          : maskAdId(liveInterstitial),
+        rewarded: useAdMobTestAds
+          ? `AdMob Test (${TEST_AD_UNITS.rewarded})`
+          : maskAdId(liveRewarded),
       },
     });
   });

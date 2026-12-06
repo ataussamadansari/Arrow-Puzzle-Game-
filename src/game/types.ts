@@ -28,7 +28,15 @@ export type BoardShape =
   | 'plus'
   | 'chevron'
   | 'fortress'
-  | 'compass';
+  | 'compass'
+  | 'star'
+  | 'crown'
+  | 'butterfly'
+  | 'shield'
+  | 'skull'
+  | 'spiral';
+
+export type LevelDifficulty = 'normal' | 'hard' | 'extreme';
 
 export type ChapterName =
   | 'First Vectors'
@@ -43,6 +51,7 @@ export interface LevelConfig {
   width: number;
   height: number;
   shape: BoardShape;
+  difficulty?: LevelDifficulty;
   seed: number;
   minLen: number;
   maxLen: number;
@@ -53,14 +62,18 @@ export interface LevelConfig {
 export interface LevelData {
   levelNumber: number;
   name: string;
-  chapter: ChapterName | 'Endless' | 'Daily Challenge';
+  chapter: ChapterName | 'Endless' | 'Daily Challenge' | 'Hard & Shaped';
   width: number;
   height: number;
+  shape?: BoardShape;
+  difficulty?: LevelDifficulty;
   /** Valid playable cells for visual dot-grid rendering */
   mask: boolean[][];
   arrows: ArrowData[];
   isEndless?: boolean;
   isDaily?: boolean;
+  isHardShaped?: boolean;
+  shapedChallengeId?: string;
   isBoss?: boolean;
   bossTier?: 'mini' | 'super';
   endlessSize?: 'small' | 'medium' | 'large';
@@ -70,6 +83,7 @@ export type ScreenId =
   | 'HOME'
   | 'JOURNEY'
   | 'MODE_SELECT'
+  | 'HARD_SHAPED'
   | 'PLAYING'
   | 'THEMES'
   | 'PROFILE'

@@ -14,6 +14,7 @@ import {
   getDocFromServer,
   getDocs,
   getFirestore,
+  initializeFirestore,
   limit,
   orderBy,
   query,
@@ -40,7 +41,20 @@ import {
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'sam.an.vns6@gmail.com';
 
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function createFirestoreDb() {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        experimentalAutoDetectLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+export const db = createFirestoreDb();
 export const auth = getAuth(app);
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
@@ -58,7 +72,7 @@ export const DEFAULT_APP_CONFIG: AppConfig = {
     'We are tuning new puzzle boards right now. Please check back in a few minutes!',
   announcementBanner: '',
   adsEnabled: true,
-  forceTestAds: false,
+  forceTestAds: true,
   bannerAdsEnabled: true,
   interstitialEnabled: true,
   interstitialEveryNLevels: 2,
@@ -144,6 +158,18 @@ export function handleFirestoreError(
   };
   console.error('Firestore Error: ', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
+}
+
+export function isFirestoreOfflineError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = 'code' in error ? String((error as { code?: unknown }).code) : '';
+  const msg = error instanceof Error ? error.message : String(error);
+  return (
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    msg.toLowerCase().includes('client is offline') ||
+    msg.toLowerCase().includes('could not reach cloud firestore backend')
+  );
 }
 
 // Startup Firestore connectivity validation
@@ -719,6 +745,10 @@ export async function loadCloudProgress(
       levels,
     };
   } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      console.warn('Firestore offline during cloud load; using local save.');
+      return null;
+    }
     handleFirestoreError(error, OperationType.GET, path);
   }
 }
@@ -801,6 +831,10 @@ export async function syncCloudProgressAndLeaderboard(
       });
     }
   } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      console.warn('Firestore offline during user sync; will retry when online.');
+      return;
+    }
     handleFirestoreError(error, userOp, userPath);
   }
 
@@ -831,6 +865,10 @@ export async function syncCloudProgressAndLeaderboard(
       });
     }
   } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      console.warn('Firestore offline during leaderboard sync; will retry when online.');
+      return;
+    }
     handleFirestoreError(error, lbOp, lbPath);
   }
 }
@@ -879,6 +917,10 @@ export async function fetchTopLeaderboard(
 
     return entries;
   } catch (error) {
+    if (isFirestoreOfflineError(error)) {
+      console.warn('Firestore offline while fetching leaderboard.');
+      return [];
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }

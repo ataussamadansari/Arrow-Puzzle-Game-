@@ -192,6 +192,10 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
       ? 'Super Boss!'
       : level.isBoss
       ? 'Boss Clear!'
+      : level.isHardShaped && level.difficulty === 'extreme'
+      ? 'Extreme Clear!'
+      : level.isHardShaped
+      ? 'Shape Clear!'
       : 'Amazing!';
 
   return (
@@ -230,9 +234,30 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             </span>
           </div>
 
-          {/* Boss Bonus & Win Streak Multiplier Chips */}
-          {(bossBonusCoins > 0 || winStreak >= 2) && (
+          {/* Boss Bonus, Hard/Extreme Shaped Tier & Win Streak Multiplier Chips */}
+          {(bossBonusCoins > 0 ||
+            winStreak >= 2 ||
+            level.isHardShaped ||
+            level.difficulty === 'hard' ||
+            level.difficulty === 'extreme') && (
             <div className="mb-3 flex flex-wrap items-center justify-center gap-1.5">
+              {(level.isHardShaped ||
+                level.difficulty === 'hard' ||
+                level.difficulty === 'extreme') && (
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-display text-[11px] font-extrabold text-white shadow-xs ${
+                    level.difficulty === 'extreme'
+                      ? 'bg-gradient-to-r from-[#DC2626] to-[#E11D48]'
+                      : 'bg-gradient-to-r from-[#7C3AED] to-[#6366F1]'
+                  }`}
+                >
+                  <Flame className="h-3 w-3 fill-[#FDE047] text-[#FDE047]" />
+                  <span>
+                    {level.difficulty === 'extreme' ? 'Extreme' : 'Hard'}
+                    {level.isHardShaped ? ` · ${level.name}` : ' Board'}
+                  </span>
+                </span>
+              )}
               {bossBonusCoins > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-gradient-to-r from-[#D97706] to-[#DC2626] px-2.5 py-0.5 font-display text-[11px] font-extrabold text-white shadow-xs">
                   <Crown className="h-3 w-3 fill-[#FDE047] text-[#FDE047]" />
@@ -274,6 +299,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             <span>
               {level.isDaily
                 ? 'Continue'
+                : level.isHardShaped
+                ? 'Next Shape'
                 : level.isEndless
                 ? 'Next Board'
                 : hasNextLevel

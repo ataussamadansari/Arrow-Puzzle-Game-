@@ -729,14 +729,30 @@ export class ArrowBoardEngine {
 
     const isBoss = Boolean(this.level.isBoss);
     const isSuperBoss = this.level.bossTier === 'super';
+    const isExtreme = this.level.difficulty === 'extreme';
+    const isHard = this.level.difficulty === 'hard';
     const premiumSpec = getPremiumThemeSpec(this.premiumTheme);
 
+    let hasCutout = false;
+    for (let gy = 0; gy < this.level.height && !hasCutout; gy++) {
+      for (let gx = 0; gx < this.level.width; gx++) {
+        if (!this.level.mask[gy][gx]) {
+          hasCutout = true;
+          break;
+        }
+      }
+    }
+
     ctx.save();
-    // Chunky 3D bottom lip (Boss gold/crimson or active Premium Theme or default soft-blue)
+    // Chunky 3D bottom lip (Super Boss / Extreme / Boss / Hard / Premium / Classic)
     ctx.fillStyle = isSuperBoss
       ? 'rgba(245, 158, 11, 0.95)'
+      : isExtreme
+      ? 'rgba(220, 38, 38, 0.94)'
       : isBoss
       ? 'rgba(251, 113, 133, 0.92)'
+      : isHard
+      ? 'rgba(139, 92, 246, 0.92)'
       : premiumSpec
       ? premiumSpec.boardLip
       : 'rgba(175, 224, 255, 0.92)';
@@ -746,8 +762,12 @@ export class ArrowBoardEngine {
     // Crisp glossy card face
     ctx.shadowColor = isSuperBoss
       ? 'rgba(217, 119, 6, 0.34)'
+      : isExtreme
+      ? 'rgba(220, 38, 38, 0.32)'
       : isBoss
       ? 'rgba(225, 29, 72, 0.28)'
+      : isHard
+      ? 'rgba(124, 58, 237, 0.26)'
       : premiumSpec
       ? premiumSpec.boardShadow
       : 'rgba(0, 74, 153, 0.22)';
@@ -757,22 +777,97 @@ export class ArrowBoardEngine {
       ? premiumSpec.boardFace
       : isSuperBoss
       ? '#FFFDF5'
+      : isExtreme
+      ? '#FFF8F8'
       : isBoss
       ? '#FFF9FA'
+      : isHard
+      ? '#FAF7FF'
       : '#FFFFFF';
     this.roundRectPath(ctx, x, y, w, h, radius);
     ctx.fill();
 
     ctx.shadowColor = 'transparent';
-    ctx.lineWidth = isBoss || premiumSpec ? 3.5 : 3;
+    ctx.lineWidth = isBoss || isHard || isExtreme || premiumSpec ? 3.5 : 3;
     ctx.strokeStyle = isSuperBoss
       ? 'rgba(250, 204, 21, 0.95)'
+      : isExtreme
+      ? 'rgba(248, 113, 113, 0.92)'
       : isBoss
       ? 'rgba(251, 113, 133, 0.85)'
+      : isHard
+      ? 'rgba(167, 139, 250, 0.9)'
       : premiumSpec
       ? premiumSpec.boardBorder
       : 'rgba(255, 255, 255, 0.95)';
     ctx.stroke();
+
+    // Sculpted Shaped-Board Silhouette (renders unmistakably crisp Heart/Star/Crown/Skull/Butterfly/etc.)
+    if (hasCutout) {
+      const shapeFill = premiumSpec?.isDarkBoard
+        ? 'rgba(255, 255, 255, 0.065)'
+        : isExtreme
+        ? 'rgba(244, 63, 94, 0.09)'
+        : isHard
+        ? 'rgba(139, 92, 246, 0.09)'
+        : 'rgba(56, 189, 248, 0.09)';
+      const shapeStroke = premiumSpec?.isDarkBoard
+        ? premiumSpec.boardBorder
+        : isExtreme
+        ? 'rgba(225, 29, 72, 0.42)'
+        : isHard
+        ? 'rgba(124, 58, 237, 0.38)'
+        : 'rgba(2, 132, 199, 0.34)';
+
+      ctx.fillStyle = shapeFill;
+      for (let gy = 0; gy < this.level.height; gy++) {
+        for (let gx = 0; gx < this.level.width; gx++) {
+          if (!this.level.mask[gy][gx]) continue;
+          const cellX = this.boardOriginX + gx * this.cellSize;
+          const cellY = this.boardOriginY + gy * this.cellSize;
+          ctx.fillRect(cellX, cellY, this.cellSize, this.cellSize);
+        }
+      }
+
+      // Draw crisp continuous perimeter edges along active-to-inactive mask transitions
+      ctx.strokeStyle = shapeStroke;
+      ctx.lineWidth = Math.max(2, Math.min(3.2, this.cellSize * 0.065));
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      const isActive = (gx: number, gy: number) =>
+        gx >= 0 &&
+        gx < this.level!.width &&
+        gy >= 0 &&
+        gy < this.level!.height &&
+        Boolean(this.level!.mask[gy][gx]);
+
+      for (let gy = 0; gy < this.level.height; gy++) {
+        for (let gx = 0; gx < this.level.width; gx++) {
+          if (!this.level.mask[gy][gx]) continue;
+          const x0 = this.boardOriginX + gx * this.cellSize;
+          const y0 = this.boardOriginY + gy * this.cellSize;
+          const x1 = x0 + this.cellSize;
+          const y1 = y0 + this.cellSize;
+          if (!isActive(gx, gy - 1)) {
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x1, y0);
+          }
+          if (!isActive(gx, gy + 1)) {
+            ctx.moveTo(x0, y1);
+            ctx.lineTo(x1, y1);
+          }
+          if (!isActive(gx - 1, gy)) {
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x0, y1);
+          }
+          if (!isActive(gx + 1, gy)) {
+            ctx.moveTo(x1, y0);
+            ctx.lineTo(x1, y1);
+          }
+        }
+      }
+      ctx.stroke();
+    }
 
     // Dot matrix matching theme
     const dotRadius = Math.max(2, Math.min(3.2, this.cellSize * 0.055));

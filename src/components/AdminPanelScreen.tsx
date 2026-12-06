@@ -729,11 +729,6 @@ export const AdminPanelScreen: React.FC<AdminPanelScreenProps> = ({
                     desc: 'Arrow color themes, sky backdrops, and mascot skin unlocks.',
                   },
                   {
-                    key: 'birdModeEnabled',
-                    title: 'Bird Escape Mode',
-                    desc: 'Alternate bird sprite visual mode in Mode Select.',
-                  },
-                  {
                     key: 'rateUsEnabled',
                     title: 'Rate Us Prompt',
                     desc: 'Allow players to rate the game inside Settings.',
